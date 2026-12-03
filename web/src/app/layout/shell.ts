@@ -48,7 +48,7 @@ const GROUPS: NavGroup[] = [
       <nav class="side" aria-label="Menu">
         <a class="brand" routerLink="/dashboards/overview" [queryParams]="weekQuery()">
           <span class="mark" aria-hidden="true"><v-icon name="kpi-workbook" [size]="20" /></span>
-          <span class="word">KPI Workbook<small>Weekly WDS KPIs</small></span>
+          <span class="word">ORT Dashboard<small>Weekly WDS KPIs</small></span>
         </a>
         <div class="nav-scroll">
           @for (g of groups(); track g.label) {

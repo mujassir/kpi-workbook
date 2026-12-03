@@ -220,7 +220,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             await db.KpiCancellationRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct));
         var bytes = KpiExcelExport.Build(result, await TrendsAsync(ct), inputs);
         var safe = string.Concat(result.Week.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '-' : c)).Trim();
-        return (bytes, $"KPI Workbook - {safe}.xlsx");
+        return (bytes, $"ORT Dashboard - {safe}.xlsx");
     }
 
     /// <summary>One of the week's uploaded files, as it was uploaded.</summary>

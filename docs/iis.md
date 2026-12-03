@@ -1,4 +1,4 @@
-# Running KPI Workbook on Windows IIS
+# Running ORT Dashboard on Windows IIS
 
 ## Build the package
 

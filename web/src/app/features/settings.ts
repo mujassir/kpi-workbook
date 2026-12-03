@@ -7,11 +7,13 @@ import { REJECTION_CATEGORIES, RuleDto, Settings, SurgeonDto, TargetDto, UserDto
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { dmy } from '../shared/kpi';
+import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
 
 /** Shared by the four settings pages: load, and save one section (the server recalculates every week). */
 abstract class SettingsSection {
   protected api = inject(Api);
+  protected ask = inject(Confirm);
   private store = inject(WeekStore);
   res = apiResource<Settings>(() => 'kpi/settings');
   busy = signal(false);
@@ -83,7 +85,7 @@ function move<T>(list: T[], i: number, by: number): void {
                   <td class="act">
                     <button class="icon" type="button" (click)="move(clinics, i, -1)" [disabled]="first" title="Move up" [attr.aria-label]="'Move clinic ' + (i + 1) + ' up'">↑</button>
                     <button class="icon" type="button" (click)="move(clinics, i, 1)" [disabled]="last" title="Move down" [attr.aria-label]="'Move clinic ' + (i + 1) + ' down'">↓</button>
-                    <button class="icon" type="button" (click)="clinics.splice(i, 1)" title="Delete" [attr.aria-label]="'Delete clinic ' + (i + 1)">✕</button>
+                    <button class="icon" type="button" (click)="removeClinic(i)" title="Delete" [attr.aria-label]="'Delete clinic ' + (i + 1)">✕</button>
                   </td>
                 </tr>
               } @empty { <tr><td colspan="3" class="faint">No clinics. Add at least one.</td></tr> }
@@ -101,6 +103,12 @@ export class ClinicsPage extends SettingsSection {
   private next = 0;
   move = move;
   protected fill(s: Settings): void { this.clinics = s.clinics.map(name => ({ key: this.next++, name })); }
+  /** A blank row goes without asking. */
+  async removeClinic(i: number): Promise<void> {
+    const name = this.clinics[i].name.trim();
+    if (name && !await this.ask.ask({ title: `Delete the clinic ${name}?`, message: 'Its requests are no longer counted under this clinic. The change takes effect when you press Save.', ok: 'Delete', danger: true })) return;
+    this.clinics.splice(i, 1);
+  }
   count(): number { return this.list().length; }
   private list(): string[] { return this.clinics.map(c => c.name.trim()).filter(Boolean); }
   add(): void {
@@ -186,7 +194,7 @@ export class TargetsPage extends SettingsSection {
                   <td class="act">
                     <button class="icon" type="button" (click)="move(rules, i, -1)" [disabled]="first" [attr.aria-label]="'Move rule ' + (i + 1) + ' up'" title="Move up">↑</button>
                     <button class="icon" type="button" (click)="move(rules, i, 1)" [disabled]="last" [attr.aria-label]="'Move rule ' + (i + 1) + ' down'" title="Move down">↓</button>
-                    <button class="icon" type="button" (click)="rules.splice(i, 1)" [attr.aria-label]="'Remove rule ' + (i + 1)" title="Remove">✕</button>
+                    <button class="icon" type="button" (click)="removeRule(i)" [attr.aria-label]="'Remove rule ' + (i + 1)" title="Remove">✕</button>
                   </td>
                 </tr>
               } @empty { <tr><td colspan="4" class="faint">No rules: every rejection stays uncategorised.</td></tr> }
@@ -204,6 +212,12 @@ export class RulesPage extends SettingsSection {
   rules: RuleDto[] = [];
   move = move;
   protected fill(s: Settings): void { this.rules = s.rejectionRules.map(r => ({ ...r })); }
+  /** A blank row goes without asking. */
+  async removeRule(i: number): Promise<void> {
+    const r = this.rules[i], phrase = r.phrase.trim();
+    if ((phrase || r.category) && !await this.ask.ask({ title: 'Remove this rule?', message: `Rejections containing “${phrase || '(no phrase)'}” are no longer put under ${r.category || 'a category'} by this rule. The change takes effect when you press Save.`, ok: 'Remove', danger: true })) return;
+    this.rules.splice(i, 1);
+  }
   add(): void {
     this.rules.push({ phrase: '', category: '' });
     const i = this.rules.length - 1;
@@ -352,7 +366,7 @@ export class SurgeonsPage extends SettingsSection {
 
   async remove(i: number): Promise<void> {
     const s = this.surgeons[i];
-    if (!confirm(`Delete ${s.displayName} from the roster? They will no longer appear in the doctor rankings.`)) return;
+    if (!await this.ask.ask({ title: `Delete ${s.displayName}?`, message: 'They are taken off the surgeon roster and no longer appear in the doctor rankings. Every week is recalculated.', ok: 'Delete', danger: true })) return;
     if (await this.saveList(this.surgeons.filter((_, j) => j !== i), `Deleted ${s.displayName}. Every week was recalculated.`)) {
       if (this.form?.index === i) this.form = null;
       else if (this.form?.index != null && this.form.index > i) this.form.index--;
@@ -443,6 +457,7 @@ interface UserForm { id: string | null; displayName: string; userName: string; r
 })
 export class UsersPage {
   private api = inject(Api);
+  private ask = inject(Confirm);
   private auth = inject(Auth);
   private version = signal(0);
   res = apiResource<UserDto[]>(() => { this.version(); return 'users'; });
@@ -487,7 +502,7 @@ export class UsersPage {
   }
 
   async remove(u: UserDto): Promise<void> {
-    if (!confirm(`Delete the user ${u.userName} (${u.displayName})? They can no longer sign in.`)) return;
+    if (!await this.ask.ask({ title: `Delete the user ${u.userName}?`, message: `${u.displayName} can no longer sign in.`, ok: 'Delete user', danger: true })) return;
     this.busy.set(true); this.error.set(null); this.notice.set(null);
     try {
       await firstValueFrom(this.api.delete(`users/${u.id}`));

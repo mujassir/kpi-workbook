@@ -8,6 +8,7 @@ import { Settings, SurgeonDto, TargetDto } from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { KpiDrop, kpiText } from '../shared/kpi';
+import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
 
 interface RuleMismatch { approvalNo: string | null; remark: string; workbookCategory: string; mappingCategory: string | null; }
@@ -182,6 +183,7 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
 })
 export class SettingsImportPage {
   private api = inject(Api);
+  private ask = inject(Confirm);
   private store = inject(WeekStore);
   private version = signal(0);
   current = apiResource<Settings>(() => { this.version(); return 'kpi/settings'; });
@@ -281,7 +283,7 @@ export class SettingsImportPage {
     if (this.use.targets) body['targets'] = cur.targets.map(c => p.targets.find(t => t.code === c.code) ?? c);
     if (this.use.surgeons && p.surgeons) body['surgeons'] = p.surgeons;
     const sections = Object.keys(body).map(k => ({ clinics: 'clinics', targets: 'baselines and targets', surgeons: 'surgeon roster' }[k])).join(', ');
-    if (!confirm(`Replace the ${sections} with the workbook's? Every week is recalculated.`)) return;
+    if (!await this.ask.ask({ title: 'Replace the settings?', message: `The ${sections} are replaced with the workbook's. Every week is recalculated.`, ok: 'Replace' })) return;
     this.busy.set(true); this.error.set(null);
     try {
       await firstValueFrom(this.api.put<Settings>('kpi/settings', body));

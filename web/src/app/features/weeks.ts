@@ -1,3 +1,4 @@
+import { HttpEventType } from '@angular/common/http';
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -8,7 +9,9 @@ import { KpiWeekResult, KpiWeekSummary } from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { ACCEPT, KpiDrop, chipKind, dmy, fileSize, kpiText, weekLabel } from '../shared/kpi';
+import { Download } from '../shared/download';
 import { Icon } from '../shared/icon';
+import { Confirm } from '../shared/confirm';
 import { Col, UI } from '../shared/ui';
 
 /** Every week, newest first. */
@@ -61,9 +64,45 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
 /** Drop the week's three files together: each one is recognised by its content, then confirmed and uploaded in one go. */
 @Component({
   selector: 'v-new-week',
-  imports: [FormsModule, RouterLink, Icon, ...UI],
+  imports: [FormsModule, RouterLink, Icon, Download, ...UI],
   template: `
-    <v-page title="New week" purpose="Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. The week opens on the Overview.">
+    <v-page title="New week" purpose="Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. When the KPIs are ready, download the Excel output or open the dashboards.">
+      @if (result(); as r) {
+        <section class="card done" aria-live="polite">
+          <div class="done-head">
+            <span class="ok-mark"><v-icon name="check" [size]="20" /></span>
+            <div>
+              <h2>{{ r.week.title }} is ready</h2>
+              <p class="muted">{{ label(r.week) }} · uploaded and processed in {{ seconds(elapsed()) }}</p>
+            </div>
+          </div>
+          <dl class="facts">
+            <div><dt>Admission requests</dt><dd>{{ r.week.admissionRows.toLocaleString() }} rows</dd></div>
+            <div><dt>Approval Desk</dt><dd>{{ r.week.approvalRows.toLocaleString() }} rows</dd></div>
+            <div><dt>Cancellations</dt><dd>{{ r.week.cancellationFile ? r.week.cancellationRows.toLocaleString() + ' rows' : 'not uploaded' }}</dd></div>
+            <div><dt>Elective cases performed</dt><dd>{{ r.week.electiveCasesPerformed ?? 'not entered' }}</dd></div>
+            <div><dt>Data checks</dt><dd [class.bad]="toCheck(r) > 0">{{ toCheck(r) ? toCheck(r) + ' to look at' : 'all OK' }}</dd></div>
+          </dl>
+          <ul class="kpis">
+            @for (k of r.kpis; track k.code) {
+              <li [class]="k.status"><span>{{ k.name }}</span><strong class="num">{{ kpiText(k.value, k.unit) }}</strong></li>
+            }
+          </ul>
+          <div class="output">
+            <div>
+              <h3>Output</h3>
+              <p class="muted">The week's results as an Excel workbook: the output tabs of the WDS workbook, then the three input tabs.</p>
+            </div>
+            <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="ORT Dashboard.xlsx" />
+          </div>
+          <div class="next">
+            <a class="btn" routerLink="/dashboards/overview" [queryParams]="{ week: r.week.id }">Open dashboards</a>
+            @if (toCheck(r)) { <a class="btn" routerLink="/data-checks" [queryParams]="{ week: r.week.id }">Data checks</a> }
+            <a class="btn" [routerLink]="['/weeks', r.week.id]">Week details</a>
+            <button class="btn" type="button" (click)="reset()">Import another week</button>
+          </div>
+        </section>
+      } @else {
       <section class="card">
         <div class="zone" [class.over]="over()" [class.off]="busy()" (dragover)="dragOver($event)" (dragleave)="over.set(false)" (drop)="dropped($event)">
           <input #picker type="file" multiple [accept]="ACCEPT.join(',')" (change)="picked(picker)" [disabled]="busy()" aria-label="Choose the week's files" />
@@ -125,13 +164,29 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
           <label>Elective cases performed <input type="number" name="elective" min="0" [(ngModel)]="elective" />
             <span class="faint">Planned operations actually done this week, from the OR census. Leave out emergencies and the cancelled cases. Blank = add it later; only the cancellation rate waits for it.</span></label>
           <div class="wide row">
-            <button class="btn primary" type="submit" [disabled]="!canUpload()">{{ busy() ? 'Reading the files…' : 'Upload and calculate' }}</button>
+            <button class="btn primary" type="submit" [disabled]="!canUpload()">{{ busy() ? 'Working…' : 'Upload and calculate' }}</button>
             @if (!busy() && !error()) { <span class="faint">{{ readyText() }}</span> }
             @if (error()) { <span class="notice bad">{{ error() }}@if (errorWeek()) { <a class="open" [routerLink]="['/weeks', errorWeek()]">Open {{ weekTitle(errorWeek()!) }}</a> }</span> }
           </div>
+          @if (busy()) {
+            <div class="wide progress" role="status" aria-live="polite">
+              <ol class="steps">
+                <li [class.now]="phase() === 'upload'" [class.done]="phase() !== 'upload'">
+                  <span class="dot">@if (phase() !== 'upload') { <v-icon name="check" [size]="12" /> } @else { 1 }</span>
+                  Uploading the files <span class="faint">{{ phase() === 'upload' ? sent() + '%' : '' }}</span></li>
+                <li [class.now]="phase() === 'process'">
+                  <span class="dot">2</span>
+                  Reading the rows and calculating the KPIs <span class="faint">{{ phase() === 'process' ? seconds(elapsed()) : '' }}</span></li>
+                <li><span class="dot">3</span> Output ready</li>
+              </ol>
+              <div class="track" [class.busy]="phase() === 'process'"><span [style.width.%]="phase() === 'upload' ? sent() / 2 : 100"></span></div>
+              <p class="faint">{{ phase() === 'upload' ? 'Sending ' + size(total()) + '…' : 'Large weeks take up to a minute. Keep this page open.' }}</p>
+            </div>
+          }
         </form>
         <p class="faint" style="margin:10px 0 0">Files are recognised by their header text: AdmissionRequestNo and AdmissionRequestDate for the admission requests, ApprovalStatus and ApprovalType (sheet "All") for the Approval Desk report, and a DATE heading in column A for the cancellation form, which is read by position: date, patient name, patient ID, surgeon, procedure, —, specify reason, cancellation reason, rescheduled (Yes / No).</p>
       </section>
+      }
     </v-page>
   `,
   styles: `
@@ -178,6 +233,41 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
     .open { margin-left: 8px; font-weight: 600; white-space: nowrap; }
     .upload input.invalid { border-color: var(--bad); }
     .upload .clash { color: var(--bad); }
+    .progress { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--text-3); }
+    .steps li { display: flex; align-items: center; gap: 8px; }
+    .steps li.now { color: var(--text); font-weight: 600; }
+    .steps li.done { color: var(--good); }
+    .steps .dot { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 700;
+                  border: 1.5px solid currentColor; flex: none; }
+    .steps li.now .dot { border-color: var(--accent); color: var(--accent-strong); }
+    .steps li .faint { font-weight: 400; font-variant-numeric: tabular-nums; }
+    .track { position: relative; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+    .track span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--accent); transition: width .2s; }
+    .track.busy span { width: 35% !important; animation: slide 1.2s ease-in-out infinite; }
+    @keyframes slide { from { left: -35%; } to { left: 100%; } }
+    @media (prefers-reduced-motion: reduce) { .track.busy span { animation: none; width: 100% !important; opacity: .5; } }
+    .progress p { margin: 0; font-size: 12px; }
+    .done { display: grid; gap: 18px; }
+    .done-head { display: flex; gap: 12px; align-items: center; }
+    .done-head h2 { margin: 0; }
+    .done-head p { margin: 2px 0 0; }
+    .ok-mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; flex: none;
+               background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
+    .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 0; }
+    .facts div { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+    .facts dt { font-size: 12px; color: var(--text-3); }
+    .facts dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .facts dd.bad { color: var(--bad); }
+    .kpis { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 16px; font-size: 13px; }
+    .kpis li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); color: var(--text-2); }
+    .kpis li.on strong { color: var(--good); }
+    .kpis li.off strong { color: var(--bad); }
+    .output { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 16px;
+              border-radius: var(--radius-sm); background: var(--accent-soft); }
+    .output h3 { margin: 0 0 4px; }
+    .output p { margin: 0; max-width: 60ch; }
+    .next { display: flex; gap: 10px; flex-wrap: wrap; }
   `,
 })
 export class NewWeekPage {
@@ -202,6 +292,15 @@ export class NewWeekPage {
   set weekStart(v: string) { this.weekV.set(v ?? ''); }
   elective: number | null = null;
   busy = signal(false);
+  API = API; kpiText = kpiText;
+  /** Upload: the request body is going up (sent = %). Process: the server is reading the rows and calculating. */
+  phase = signal<'upload' | 'process'>('upload');
+  sent = signal(0);
+  total = signal(0);
+  elapsed = signal(0);
+  result = signal<KpiWeekResult | null>(null);
+  toCheck = (r: KpiWeekResult) => r.checks.filter(c => c.status === 'CHECK').length;
+  seconds = (s: number) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
   error = signal<string | null>(null);
   errorWeek = signal<string | null>(null);
   weekTitle = (id: string) => this.store.weeks.value()?.find(w => w.id === id)?.title ?? 'that week';
@@ -300,20 +399,39 @@ export class NewWeekPage {
     if (this.weekV()) body.append('weekStart', this.weekV());
     if (this.elective !== null && this.elective !== undefined && String(this.elective) !== '') body.append('electiveCasesPerformed', String(this.elective));
     for (const d of this.files()) if (d.kind) body.append(d.kind, d.file);
-    this.busy.set(true);
+    this.busy.set(true); this.phase.set('upload'); this.sent.set(0); this.elapsed.set(0);
+    this.total.set(this.files().filter(d => d.kind).reduce((n, d) => n + d.file.size, 0));
+    const started = Date.now();
+    const tick = setInterval(() => this.elapsed.set(Math.round((Date.now() - started) / 1000)), 500);
     try {
-      const r = await firstValueFrom(this.api.post<KpiWeekResult>('kpi/weeks', body));
+      const r = await new Promise<KpiWeekResult>((resolve, reject) => this.api.upload<KpiWeekResult>('kpi/weeks', body).subscribe({
+        next: ev => {
+          if (ev.type === HttpEventType.UploadProgress) {
+            this.sent.set(ev.total ? Math.round(100 * ev.loaded / ev.total) : 0);
+            if (ev.total && ev.loaded >= ev.total) this.phase.set('process');
+          } else if (ev.type === HttpEventType.Response) resolve(ev.body!);
+        },
+        error: reject,
+      }));
+      this.elapsed.set(Math.round((Date.now() - started) / 1000));
       this.store.refresh();
-      await this.router.navigate(['/dashboards/overview'], { queryParams: { week: r.week.id } });
+      this.result.set(r);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) { const a = toApiError(err); this.error.set(a.message); this.errorWeek.set(a.weekId ?? null); }
-    finally { this.busy.set(false); }
+    finally { clearInterval(tick); this.busy.set(false); }
+  }
+
+  /** Start again with an empty form. */
+  reset(): void {
+    this.result.set(null); this.files.set([]); this.found.set(null); this.error.set(null); this.errorWeek.set(null);
+    this.titleV.set(''); this.titleAuto.set(false); this.weekV.set(''); this.elective = null;
   }
 }
 
 /** One week: title, elective cases, reporting week, its files (replace or download), delete (admin). */
 @Component({
   selector: 'v-week-details',
-  imports: [FormsModule, RouterLink, KpiDrop, Icon, ...UI],
+  imports: [FormsModule, RouterLink, KpiDrop, Download, ...UI],
   template: `
     @if (week(); as r) {
       <v-page [title]="r.week.title" [purpose]="label(r.week) + ' · Sunday–Saturday' + (r.week.weekStartFixed ? ' (set by hand)' : ' (from the request dates)')">
@@ -356,9 +474,7 @@ export class NewWeekPage {
               KPI Ref · Dashboard #1 OPD · Dashboard #2 ER · Dashboard #3 Booking · Rejection Reasons · Cancellations · Above target · Trends (every week up to this one) · Data checks,
               then the three input tabs with the rows as uploaded.</p>
           </div>
-          <a class="btn primary" [href]="API + '/kpi/weeks/' + r.week.id + '/export'" download>
-            <v-icon name="data-import" [size]="16" /> Download Excel output
-          </a>
+          <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="ORT Dashboard.xlsx" />
         </section>
       </v-page>
     } @else {
@@ -383,6 +499,7 @@ export class NewWeekPage {
 })
 export class WeekDetailsPage {
   private api = inject(Api);
+  private ask = inject(Confirm);
   private router = inject(Router);
   private store = inject(WeekStore);
   auth = inject(Auth);
@@ -442,7 +559,7 @@ export class WeekDetailsPage {
   }
 
   async remove(): Promise<void> {
-    if (!confirm(`Delete "${this.week()?.week.title}" with its files and rows? This cannot be undone.`)) return;
+    if (!await this.ask.ask({ title: `Delete "${this.week()?.week.title}"?`, message: 'The week, its three files and all their rows are deleted. This cannot be undone.', ok: 'Delete week', danger: true })) return;
     this.busy.set(true);
     try {
       await firstValueFrom(this.api.delete(`kpi/weeks/${this.id()}`));
