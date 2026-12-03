@@ -26,6 +26,7 @@ builder.Services.AddScoped<KpiService>();
 builder.Services.AddScoped<UserService>();
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = Endpoints.MaxUpload);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = Endpoints.MaxUpload);
+builder.Services.Configure<Microsoft.AspNetCore.Builder.IISServerOptions>(o => o.MaxRequestBodySize = Endpoints.MaxUpload); // IIS in-process ignores the Kestrel limit
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 
 // Sign-in: a cookie that ends after 60 idle minutes, 8 hours after sign-in, or when the user is changed or deleted.
