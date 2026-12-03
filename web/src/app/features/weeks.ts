@@ -123,7 +123,7 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
             @else if (found()?.weekStart && !weekStart) { <span class="faint">Blank = from the request dates: {{ weekText() }}</span> }
             @else { <span class="faint">Blank = from the admission request dates</span> }</label>
           <label>Elective cases performed <input type="number" name="elective" min="0" [(ngModel)]="elective" />
-            <span class="faint">For the same-day cancellation rate</span></label>
+            <span class="faint">Planned operations actually done this week, from the OR census. Leave out emergencies and the cancelled cases. Blank = add it later; only the cancellation rate waits for it.</span></label>
           <div class="wide row">
             <button class="btn primary" type="submit" [disabled]="!canUpload()">{{ busy() ? 'Reading the files…' : 'Upload and calculate' }}</button>
             @if (!busy() && !error()) { <span class="faint">{{ readyText() }}</span> }
@@ -329,7 +329,8 @@ export class NewWeekPage {
             <h2>Week</h2>
             <form class="edit" (submit)="save($event)">
               <label>Title <input name="t" [(ngModel)]="eTitle" maxlength="200" /></label>
-              <label>Elective cases performed <input type="number" min="0" name="e" [(ngModel)]="eElective" /></label>
+              <label>Elective cases performed <input type="number" min="0" name="e" [(ngModel)]="eElective" />
+                <span class="faint">Planned operations actually done this week, from the OR census. Leave out emergencies and the cancelled cases. Needed for the same-day cancellation rate.</span></label>
               <label>Week start (Sunday) <input type="date" name="w" [(ngModel)]="eWeek" />
                 <span class="faint">Clear it to follow the admission request dates again.</span></label>
               <div class="row">
