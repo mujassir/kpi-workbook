@@ -1,0 +1,156 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
+import { Auth } from '../core/auth';
+import { Theme } from '../core/theme';
+import { WeekStore } from '../core/week';
+import { Icon } from '../shared/icon';
+import { chipKind, weekLabel } from '../shared/kpi';
+import { Chip } from '../shared/ui';
+
+interface NavItem { path: string; label: string; icon: string; }
+interface NavGroup { label: string; items: NavItem[]; admin?: boolean; }
+
+const GROUPS: NavGroup[] = [
+  { label: 'Dashboards', items: [
+    { path: '/dashboards/overview', label: 'Overview', icon: 'dashboard' },
+    { path: '/dashboards/opd', label: 'OPD to OR', icon: 'op-dashboard' },
+    { path: '/dashboards/er', label: 'ER to OR', icon: 'er-dashboard' },
+    { path: '/dashboards/booking', label: 'Booking', icon: 'calendar' },
+    { path: '/dashboards/cancellations', label: 'Cancellations', icon: 'list' },
+    { path: '/dashboards/rejections', label: 'Insurance rejections', icon: 'shield' },
+    { path: '/dashboards/above-target', label: 'Above-target cases', icon: 'info' },
+    { path: '/dashboards/trends', label: 'Trends', icon: 'profitability' },
+  ] },
+  { label: 'Week data', items: [
+    { path: '/weeks', label: 'Weeks', icon: 'periods' },
+    { path: '/weeks/new', label: 'New week', icon: 'data-import' },
+    { path: '/data-checks', label: 'Data checks', icon: 'data-quality' },
+  ] },
+  { label: 'Settings', admin: true, items: [
+    { path: '/settings/clinics', label: 'Clinics', icon: 'hospital' },
+    { path: '/settings/targets', label: 'Baselines and targets', icon: 'star' },
+    { path: '/settings/rules', label: 'Rejection mapping', icon: 'template' },
+    { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
+    { path: '/settings/import', label: 'Import from workbook', icon: 'data-import' },
+    { path: '/settings/users', label: 'Users', icon: 'lock' },
+  ] },
+];
+
+/** The app frame: menus on the left; on dashboards, the week picker at the top. */
+@Component({
+  selector: 'v-shell',
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Chip, Icon],
+  template: `
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="layout" [class.open]="menuOpen()">
+      <nav class="side" aria-label="Menu">
+        <a class="brand" routerLink="/dashboards/overview" [queryParams]="weekQuery()">
+          <span class="mark" aria-hidden="true"><v-icon name="kpi-workbook" [size]="20" /></span>
+          <span class="word">KPI Workbook<small>Weekly WDS KPIs</small></span>
+        </a>
+        <div class="nav-scroll">
+          @for (g of groups(); track g.label) {
+            <div class="group">{{ g.label }}</div>
+            @for (i of g.items; track i.path) {
+              <a [routerLink]="i.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: i.path === '/weeks' }"
+                 [queryParams]="i.path.startsWith('/dashboards') || i.path === '/data-checks' ? weekQuery() : {}" (click)="menuOpen.set(false)">
+                <v-icon [name]="i.icon" /><span>{{ i.label }}</span>
+              </a>
+            }
+          }
+        </div>
+        <div class="me">
+          <span class="avatar" aria-hidden="true">{{ initials() }}</span>
+          <span class="who"><strong>{{ auth.user()?.displayName }}</strong><small>{{ auth.user()?.userName }} · {{ auth.isAdmin() ? 'all access' : 'no settings' }}</small></span>
+          <button class="icon-btn" type="button" (click)="auth.logout()" aria-label="Sign out" title="Sign out"><v-icon name="logout" /></button>
+        </div>
+      </nav>
+      <div class="scrim" (click)="menuOpen.set(false)" aria-hidden="true"></div>
+
+      <div class="main-col">
+        <header class="ctx">
+          <button class="icon-btn menu" type="button" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-label="Menu"><v-icon name="menu" /></button>
+          <div class="scope">
+            @if (weekPicker()) {
+              @if (weeks.weeks.value(); as list) {
+                @if (list.length) {
+                  <label class="pick">
+                    <span class="sr-only">Week</span>
+                    <select [value]="weeks.selectedId()" (change)="weeks.choose($any($event.target).value)" aria-label="Week">
+                      @for (w of list; track w.id) { <option [value]="w.id" [selected]="w.id === weeks.selectedId()">{{ w.title }} · {{ label(w) }}</option> }
+                    </select>
+                  </label>
+                  @if (selected(); as s) { <v-chip [value]="s.status || '—'" [kind]="chip(s.status)" /> }
+                } @else { <span class="faint">No week yet. <a routerLink="/weeks/new">Add the first week</a>.</span> }
+              }
+            }
+          </div>
+          <button class="icon-btn" type="button" (click)="theme.toggle()" [attr.aria-label]="theme.mode() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'">
+            <v-icon [name]="theme.mode() === 'dark' ? 'sun' : 'moon'" />
+          </button>
+        </header>
+        <main id="main" tabindex="-1"><router-outlet /></main>
+      </div>
+    </div>
+  `,
+  styles: `
+    .skip { position: absolute; left: -999px; } .skip:focus { left: 8px; top: 8px; z-index: 30; background: var(--surface-solid); padding: 6px 10px; border-radius: 8px; }
+    .layout { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
+    .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 16px 12px; box-sizing: border-box;
+            background: var(--surface); backdrop-filter: blur(18px); border-right: 1px solid var(--border); z-index: 20; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px; color: var(--text); text-decoration: none; }
+    .brand:hover { text-decoration: none; }
+    .mark { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--accent), #6366f1); flex: none; }
+    .word { font-size: 16px; font-weight: 800; letter-spacing: .02em; line-height: 1; }
+    .word small { display: block; font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3); margin-top: 4px; }
+    .nav-scroll { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+    .group { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--text-3); padding: 14px 10px 6px; }
+    .nav-scroll a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; margin: 1px 0; border-radius: 10px; color: var(--text-2); font-weight: 500; text-decoration: none; }
+    .nav-scroll a v-icon { color: var(--text-3); }
+    .nav-scroll a:hover { background: var(--surface-2); color: var(--text); }
+    .nav-scroll a.active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+    .nav-scroll a.active v-icon { color: var(--accent); }
+    .me { display: flex; align-items: center; gap: 10px; padding: 12px 8px 4px; margin-top: 8px; border-top: 1px solid var(--border); }
+    .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; font-size: 13px; color: #fff;
+              background: linear-gradient(135deg, var(--accent), #6366f1); }
+    .who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+    .who strong { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .who small { color: var(--text-3); font-size: 12px; }
+    .icon-btn { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-solid);
+                color: var(--text-2); cursor: pointer; }
+    .icon-btn:hover { color: var(--accent); border-color: var(--accent); }
+    .main-col { min-width: 0; }
+    .ctx { position: sticky; top: 0; z-index: 10; display: flex; gap: 12px; align-items: center; padding: 12px 28px; min-height: 38px;
+           background: var(--surface); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); }
+    .scope { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; }
+    .pick select { max-width: min(420px, 70vw); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+    main { padding: 24px 28px 48px; }
+    .menu, .scrim { display: none; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .side { position: fixed; left: 0; width: 260px; transform: translateX(-100%); transition: transform .2s; }
+      .layout.open .side { transform: none; }
+      .layout.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 15; }
+      .menu { display: grid; }
+      main { padding: 16px; }
+    }
+  `,
+})
+export class Shell {
+  auth = inject(Auth);
+  theme = inject(Theme);
+  weeks = inject(WeekStore);
+  private router = inject(Router);
+  menuOpen = signal(false);
+  label = weekLabel;
+  chip = chipKind;
+  private url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => (e as NavigationEnd).urlAfterRedirects)), { initialValue: this.router.url });
+  groups = computed(() => GROUPS.filter(g => !g.admin || this.auth.isAdmin()));
+  weekPicker = computed(() => { const u = this.url(); return (u.startsWith('/dashboards') && !u.startsWith('/dashboards/trends')) || u.startsWith('/data-checks'); });
+  selected = computed(() => this.weeks.weeks.value()?.find(w => w.id === this.weeks.selectedId()) ?? null);
+  weekQuery = computed(() => { const id = this.weeks.chosenId(); return id ? { week: id } : {}; });
+  initials = computed(() => (this.auth.user()?.displayName ?? '?').split(' ').map(p => p[0]).slice(0, 2).join('').toUpperCase());
+}

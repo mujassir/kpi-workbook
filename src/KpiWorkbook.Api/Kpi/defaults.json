@@ -1,0 +1,1221 @@
+{
+ "source": "WDS Rayyan weekly KPI workbook (ORT002), Settings and KPI Ref tabs, 22-28 Nov 2026",
+ "clinics": [
+  "OB-GYNE",
+  "GENERAL SURGERY CLINIC",
+  "ENT CLINIC",
+  "ORTHOPEDICS",
+  "UROLOGY CLINIC",
+  "OPHTHALMOLOGY",
+  "DENTAL CLINIC",
+  "SPINAL SURGERY",
+  "BARIATRICS",
+  "PLASTIC SURGERY CLINIC",
+  "NEURO SURGERY",
+  "VASCULAR",
+  "Maxilliofacial Surgery",
+  "Thoracic Clinic",
+  "Pediatric Surgery clinic",
+  "Pediatric Urology",
+  "Pediatric ENT",
+  "Pediatric Orthopedics"
+ ],
+ "targets": [
+  {
+   "code": "K1",
+   "baseline": 0.5987659267569517,
+   "target": 0.8
+  },
+  {
+   "code": "K2",
+   "baseline": 0.18544764946601458,
+   "target": 0.05
+  },
+  {
+   "code": "K3",
+   "baseline": 1,
+   "target": 1
+  },
+  {
+   "code": "K4",
+   "baseline": 2.5416666666666665,
+   "target": 2
+  },
+  {
+   "code": "K6",
+   "baseline": 0.026642111724984652,
+   "target": 0.02
+  },
+  {
+   "code": "K7",
+   "baseline": 0.33640552995391704,
+   "target": 0.95
+  },
+  {
+   "code": "K8",
+   "baseline": 0.39553752535496955,
+   "target": 0.25
+  },
+  {
+   "code": "K5",
+   "baseline": null,
+   "target": null
+  }
+ ],
+ "surgeons": [
+  {
+   "displayName": "Dr. Hammad Akram",
+   "employeeNo": "8217",
+   "specialty": "General Surgery",
+   "reportName": "HAMMAD AKRAM MUHAMMAD AKRAM QURESHI"
+  },
+  {
+   "displayName": "Dr. Sami Alhawassi",
+   "employeeNo": "230358",
+   "specialty": "General Surgery",
+   "reportName": "SAMI ALHAWASSI"
+  },
+  {
+   "displayName": "Dr. Elias Khoury",
+   "employeeNo": "330802",
+   "specialty": "General Surgery",
+   "reportName": "ELIAS KHOURY"
+  },
+  {
+   "displayName": "DR. ZEINA RAYMOND SAWAYA",
+   "employeeNo": "290586",
+   "specialty": "General Surgery",
+   "reportName": "ZEINA RAYMOND SAWAYA"
+  },
+  {
+   "displayName": "Dr.Omar Mustafa Al Natour",
+   "employeeNo": "446419",
+   "specialty": "General Surgery",
+   "reportName": "OMAR MUSTAFA AL NATOUR"
+  },
+  {
+   "displayName": "Dr.Hanadi Hussein",
+   "employeeNo": "466121",
+   "specialty": "General Surgery",
+   "reportName": "HANADY HUSSEIN WAHDOW"
+  },
+  {
+   "displayName": "Dr. Jehad Mohammed Abu Daia",
+   "employeeNo": "6770",
+   "specialty": "General Surgery / Pediatric Surgery",
+   "reportName": "JEHAD MOHAMED ABU DAIA"
+  },
+  {
+   "displayName": "Dr. Ziad Bataineh",
+   "employeeNo": "240442",
+   "specialty": "General Surgery / Pediatric Surgery",
+   "reportName": "ZIAD AHMED MAHD BATAINEH"
+  },
+  {
+   "displayName": "Dr. Zahra Radhi Almatar",
+   "employeeNo": "412485",
+   "specialty": "General Surgery / Pediatric Surgery",
+   "reportName": "ZAHRA RADHI AL MATAR"
+  },
+  {
+   "displayName": "Dr. Samira Ajmal",
+   "employeeNo": "7928",
+   "specialty": "Plastic Surgery",
+   "reportName": "SAMIRA AJMAL"
+  },
+  {
+   "displayName": "Dr.Emran Elgadiem",
+   "employeeNo": "425464",
+   "specialty": "Plastic Surgery",
+   "reportName": "EMRAN ALGADIEM"
+  },
+  {
+   "displayName": "Dr. Maroun Abou Nader",
+   "employeeNo": "13931",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "MAROUN ABOU NADER"
+  },
+  {
+   "displayName": "Dr.David Berro",
+   "employeeNo": "324902",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "DAVID HASSANEIN BERRO"
+  },
+  {
+   "displayName": "Dr. Bandar Obaid Alsubaie",
+   "employeeNo": "327542",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "BANDAR OBAID SULOBI ALSUBAIE"
+  },
+  {
+   "displayName": "Dr. Mohammed Hisham Tawfik",
+   "employeeNo": "8009",
+   "specialty": "ENT",
+   "reportName": "HISHAM TAWFIK"
+  },
+  {
+   "displayName": "Dr. Abeer Saleh Othman",
+   "employeeNo": "7485",
+   "specialty": "ENT",
+   "reportName": "ABEER SALEH ABED OTHMAN"
+  },
+  {
+   "displayName": "Dr. Nazir El Khatib",
+   "employeeNo": "361362",
+   "specialty": "ENT",
+   "reportName": "NAZIR SALIM EL KHATIB"
+  },
+  {
+   "displayName": "Dr.Jaber Al Shammari (MGI)",
+   "employeeNo": "70783",
+   "specialty": "ENT",
+   "reportName": "JABER OBAID L ALSHAMMARI"
+  },
+  {
+   "displayName": "Dr. Bayan Salman M Jan",
+   "employeeNo": "470889",
+   "specialty": "ENT",
+   "reportName": "BAYAN SALMAN M JAN"
+  },
+  {
+   "displayName": "Dr. Javed Arshad",
+   "employeeNo": "6095",
+   "specialty": "Urology",
+   "reportName": "JAVED ARSHAD MOHAMMAD ANWER"
+  },
+  {
+   "displayName": "Dr. Amr Jad",
+   "employeeNo": "70818",
+   "specialty": "Urology",
+   "reportName": "AMR MOMTAZ A JAD"
+  },
+  {
+   "displayName": "Dr. Jose Antonio Campos Sanudo",
+   "employeeNo": "398494",
+   "specialty": "Urology",
+   "reportName": "JOSE ANTONIO CAMPOS SANUDO"
+  },
+  {
+   "displayName": "DR. GHULAM NABI",
+   "employeeNo": "412986",
+   "specialty": "Urology",
+   "reportName": "GHULAM NABI"
+  },
+  {
+   "displayName": "Dr. Saddam Al Demour",
+   "employeeNo": "275502",
+   "specialty": "Urology",
+   "reportName": "SADDAM AL DEMOUR"
+  },
+  {
+   "displayName": "Dr.Zubda Malik",
+   "employeeNo": "455340",
+   "specialty": "Urology",
+   "reportName": "ZUBDA MALIK"
+  },
+  {
+   "displayName": "Dr. Saci Oulhaci",
+   "employeeNo": "12651",
+   "specialty": "Ophthalmology",
+   "reportName": "SACI OULHASI"
+  },
+  {
+   "displayName": "Dr. Zainul Abideen P. A.",
+   "employeeNo": "16111",
+   "specialty": "Ophthalmology",
+   "reportName": "ZAINUL ABIDEEN PULPATTIL AREAKAT"
+  },
+  {
+   "displayName": "Dr. Shadi Al Hrafsheh",
+   "employeeNo": "228796",
+   "specialty": "Ophthalmology",
+   "reportName": "SHADI MOHAMMAD MANSOUR ALSARHAN"
+  },
+  {
+   "displayName": "Dr. Mohammad Saleh",
+   "employeeNo": "311582",
+   "specialty": "Ophthalmology",
+   "reportName": "MOHAMMAD SALEH"
+  },
+  {
+   "displayName": "Dr. Michel Hamam",
+   "employeeNo": "445442",
+   "specialty": "Ophthalmology",
+   "reportName": "MICHEL HAMAM"
+  },
+  {
+   "displayName": "Prof. Salem Zahrani",
+   "employeeNo": "70468",
+   "specialty": "Orthopedic",
+   "reportName": "SALEM MOHAMMED A ALZAHRANI"
+  },
+  {
+   "displayName": "Dr. Abdullah Al Zahrani",
+   "employeeNo": "70368",
+   "specialty": "Orthopedic",
+   "reportName": "ABDULLAH SAEED O ALZAHRANI"
+  },
+  {
+   "displayName": "Dr. Athanasios Papachristos",
+   "employeeNo": "16148",
+   "specialty": "Orthopedic",
+   "reportName": "ATHANASIOS PAPACHRISTOS"
+  },
+  {
+   "displayName": "Dr. Arshad Mahmood Bhatti",
+   "employeeNo": "16377",
+   "specialty": "Orthopedic",
+   "reportName": "ARSHAD MAHMOOD BHATTI"
+  },
+  {
+   "displayName": "Dr. Amjad Fitian",
+   "employeeNo": "6172",
+   "specialty": "Orthopedic",
+   "reportName": "AMJAD MOHAMMAD DEEB FITIAN"
+  },
+  {
+   "displayName": "Dr.Moez Quertatani",
+   "employeeNo": "245581",
+   "specialty": "Orthopedic",
+   "reportName": "MOEZ ALARABI OUERTATANI"
+  },
+  {
+   "displayName": "Dr. Richard Knobloch",
+   "employeeNo": "416419",
+   "specialty": "Orthopedic",
+   "reportName": "RICHARD KNOBLOCH"
+  },
+  {
+   "displayName": "Dr.Khaled Ali Abdullah Abbas",
+   "employeeNo": "456428",
+   "specialty": "Orthopedic",
+   "reportName": "KHALED ALI ABDULLAH ABBAS"
+  },
+  {
+   "displayName": "Dr. Husam Nemer",
+   "employeeNo": "6243",
+   "specialty": "Orthopedic",
+   "reportName": "HUSAM YASSER NEMER"
+  },
+  {
+   "displayName": "Dr. Shazia Maqsood",
+   "employeeNo": "4709",
+   "specialty": "OB GYNE",
+   "reportName": "SHAZIA MAQSOOD MUHAMMAD TARIQ"
+  },
+  {
+   "displayName": "Dr. Salwa Ahmad Ibrahim",
+   "employeeNo": "6443",
+   "specialty": "OB GYNE",
+   "reportName": "SALWA AHMED MOHAMMED IBRAHIM"
+  },
+  {
+   "displayName": "Dr. Huwaida Mohamed Elattia",
+   "employeeNo": "8312",
+   "specialty": "OB GYNE",
+   "reportName": "HOWIDA MOHAMMED ALAMIN ALATAIA"
+  },
+  {
+   "displayName": "Dr. Khlood Razook Naom",
+   "employeeNo": "100793",
+   "specialty": "OB GYNE",
+   "reportName": "KHLOOD RAZZOK NAOM"
+  },
+  {
+   "displayName": "Dr.Ranya Abdulkarim Adel Abdeljabbar",
+   "employeeNo": "208676",
+   "specialty": "OB GYNE",
+   "reportName": "RANYA ABDULKARIM ADEL ABDELJABBAR"
+  },
+  {
+   "displayName": "Dr. Thana Mohammed Ahmed Bashir",
+   "employeeNo": "6486",
+   "specialty": "OB GYNE",
+   "reportName": "THANA MOHAMMED AHMED BASHIR"
+  },
+  {
+   "displayName": "Dr. Tahira Shahzadi",
+   "employeeNo": "6310",
+   "specialty": "OB GYNE",
+   "reportName": "TAHIRA SHAHZADI SHAH JAHAN"
+  },
+  {
+   "displayName": "Dr. Hina Yousuf",
+   "employeeNo": "16058",
+   "specialty": "OB GYNE",
+   "reportName": "HINA YOUSUF MUHAMMAD YOUSUF MYSOREWALA"
+  },
+  {
+   "displayName": "Dr.Wajeih Yousef Al-Aali",
+   "employeeNo": "265944",
+   "specialty": "OB GYNE",
+   "reportName": "WAJEIH AL-AALI"
+  },
+  {
+   "displayName": "Dr. Nabila Abu Tahoun",
+   "employeeNo": "13557",
+   "specialty": "OB GYNE",
+   "reportName": "NABILA ABO TAHOUN"
+  },
+  {
+   "displayName": "Dr. Rania Attab",
+   "employeeNo": "120757",
+   "specialty": "OB GYNE",
+   "reportName": "RANIA AL ATTAB"
+  },
+  {
+   "displayName": "Dr.Nazia Tabassum Tariq",
+   "employeeNo": "407713",
+   "specialty": "OB GYNE",
+   "reportName": "NAZIA TABASSUM"
+  },
+  {
+   "displayName": "Dr.Zainab Kalefa N Alabdullh",
+   "employeeNo": "464283",
+   "specialty": "OB GYNE",
+   "reportName": "ZAINAB KHALEFA ALABDULLH"
+  },
+  {
+   "displayName": "Dr. Majed Abdelwahab Al Hudhud",
+   "employeeNo": "121236",
+   "specialty": "OB GYNE / IVF",
+   "reportName": "MAJED ABDELWAHAB SAID AL HUDHUD"
+  },
+  {
+   "displayName": "Dr. Wisam Abdulwahab Al Zeer",
+   "employeeNo": "7082",
+   "specialty": "OB GYNE Specialist",
+   "reportName": "WISAM AL ZEER"
+  },
+  {
+   "displayName": "Dr. Nazha Mohmoud Chahine",
+   "employeeNo": "12492",
+   "specialty": "OB GYNE Specialist",
+   "reportName": "NAZHA MAHMUD CHAHINE"
+  },
+  {
+   "displayName": "Dr. Saad Al Shehri",
+   "employeeNo": "70365",
+   "specialty": "General Surgery",
+   "reportName": "SAAD AHMAD M ALSHEHRI"
+  },
+  {
+   "displayName": "Dr. Abdullah Al Garni",
+   "employeeNo": "122890",
+   "specialty": "General Surgery",
+   "reportName": "ABDULLAH AYED Z ALGARNI"
+  },
+  {
+   "displayName": "Dr.Ali Al Zahrani",
+   "employeeNo": "186702",
+   "specialty": "General Surgery",
+   "reportName": "ALI M. EID ZAHRANI"
+  },
+  {
+   "displayName": "Dr.Ayyob Al Alqarni",
+   "employeeNo": "202476",
+   "specialty": "General Surgery",
+   "reportName": "AYYOB ALI A ALQARNI"
+  },
+  {
+   "displayName": "Dr.Mohammed Al Sebayel",
+   "employeeNo": "241221",
+   "specialty": "General Surgery",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr. Khalid Abdullah Alzoman",
+   "employeeNo": "310562",
+   "specialty": "General Surgery",
+   "reportName": "KHALID ABDULLAH ALZOMAN"
+  },
+  {
+   "displayName": "Dr.Musaed Fahad Saad Rayzah",
+   "employeeNo": "199169-2",
+   "specialty": "General Surgery",
+   "reportName": "MUSAED FAHAD SAAD RAYZAH"
+  },
+  {
+   "displayName": "Dr.Youssuf Abdullah Al Suhaibani",
+   "employeeNo": "70546",
+   "specialty": "General Surgery",
+   "reportName": "YOUSSUF ABDULLAH M ALSUHAIBANI"
+  },
+  {
+   "displayName": "Dr.Heba Eiad A Alfaris",
+   "employeeNo": "404289",
+   "specialty": "General Surgery",
+   "reportName": "HEBA EIAD ALFARIS"
+  },
+  {
+   "displayName": "Dr.Mohammad Abdullah S Meaigel",
+   "employeeNo": "435544",
+   "specialty": "General Surgery",
+   "reportName": "MOHAMMAD ABDULLAH MEAIGEL"
+  },
+  {
+   "displayName": "Dr.Abdulaziz Abdullah Almulhem",
+   "employeeNo": "467578",
+   "specialty": "General Surgery",
+   "reportName": "ABDULAZIZ ABDULLAH ALMULHEM"
+  },
+  {
+   "displayName": "Dr.Rifan Aedh Ayami",
+   "employeeNo": "467747",
+   "specialty": "General Surgery",
+   "reportName": "RIFAN ALYAMI"
+  },
+  {
+   "displayName": "Dr. Alhanouf Abdulrahman Alotaibi",
+   "employeeNo": "472387",
+   "specialty": "General Surgery",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr.Abdullah Abdulrahman Almassod",
+   "employeeNo": "253085",
+   "specialty": "Bariatric",
+   "reportName": "ABDULLAH ABDULRAHMAN A ALMASSOD"
+  },
+  {
+   "displayName": "Dr. Muhammad Mousa Muhammad Abukhater",
+   "employeeNo": "325302",
+   "specialty": "Bariatric",
+   "reportName": "MUHAMMAD MOUSA MUHAMMAD ABUKHATER"
+  },
+  {
+   "displayName": "Dr.Faisal Aydh A Alotaibi",
+   "employeeNo": "327922",
+   "specialty": "Bariatric",
+   "reportName": "FAISAL AYDH A ALOTAIBI"
+  },
+  {
+   "displayName": "Dr. Khaled Albahoth",
+   "employeeNo": "276210",
+   "specialty": "General Surgery",
+   "reportName": "KHALID IBRAHIM ALBAHOOTH"
+  },
+  {
+   "displayName": "Dr. Sewaillem Al Mutairy-Thoracic",
+   "employeeNo": "118890",
+   "specialty": "General Surgery / Thoracic",
+   "reportName": "SEWAILLEM TALIE S ALMUTAIRY"
+  },
+  {
+   "displayName": "Dr. A'Mohsin Zakhary",
+   "employeeNo": "103323",
+   "specialty": "General Surgery / Thoracic",
+   "reportName": "ABDULMOHSIN ABDULRAHMAN A ALZAKRI"
+  },
+  {
+   "displayName": "Dr. Mohammed Al Abdulmohsin",
+   "employeeNo": "450142",
+   "specialty": "General Surgery / Thoracic",
+   "reportName": "MOHAMMED ALABDULMOHSIN"
+  },
+  {
+   "displayName": "Dr. Ameen Saim Aldahar",
+   "employeeNo": "469746",
+   "specialty": "General Surgery / Thoracic",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr.Hassan Ahmed Robaidi",
+   "employeeNo": "218899",
+   "specialty": "General Surgery / Thoracic",
+   "reportName": "HASSAN AHMED ROBAIDI"
+  },
+  {
+   "displayName": "Dr.Amjaad Battah Alkhezzi",
+   "employeeNo": "334402",
+   "specialty": "General Surgery / Vascular",
+   "reportName": "AMJAAD BATTAH ALKHEZZI"
+  },
+  {
+   "displayName": "Dr.Yazeed Mashouq",
+   "employeeNo": "465958",
+   "specialty": "General Surgery / Vascular",
+   "reportName": "YAZEED ABDULAZIZ ALMASHOUQ"
+  },
+  {
+   "displayName": "Dr. Hossam Hassan A Nasr",
+   "employeeNo": "472689",
+   "specialty": "General Surgery / Vascular",
+   "reportName": "HOSSAM HASSAN NASR"
+  },
+  {
+   "displayName": "Dr. Musaad Humoud Alhamzah",
+   "employeeNo": "261687",
+   "specialty": "General Surgery / Vascular",
+   "reportName": "MUSAAD HUMOUD IBRAHIM ALHAMZAH"
+  },
+  {
+   "displayName": "Dr. Sami Al Eissa",
+   "employeeNo": "70657",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "SAMI IBRAHIM F ALEISSA"
+  },
+  {
+   "displayName": "Dr. Othman Mosa Alhammad",
+   "employeeNo": "185667",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "OTHMAN MOSA ALHAMMAD"
+  },
+  {
+   "displayName": "Dr.Abdulaziz Saud Bin Shebreen",
+   "employeeNo": "283002",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "ABDULAZIZ SAUD BIN SHEBREEN"
+  },
+  {
+   "displayName": "Dr. Moutasem Abdulrahim Azzubi",
+   "employeeNo": "420143",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "MOUTASEM AZZUBI"
+  },
+  {
+   "displayName": "Prof. Khaled AlSaleh",
+   "employeeNo": "70945 - 2",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": "KHALID A. ALSALEH"
+  },
+  {
+   "displayName": "Dr.Ayman Saeed M Bahatheq",
+   "employeeNo": "314402",
+   "specialty": "Neuro Surgery / Spinal",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr. Saleh Azzam",
+   "employeeNo": "70360",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "SALEH SULAIMAN A ALAZZAM"
+  },
+  {
+   "displayName": "Dr. Mazen Al Hansheil",
+   "employeeNo": "70440",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "MAZIN ABDULLAH A ALHUNAISHEL"
+  },
+  {
+   "displayName": "Dr. Samir Omar Al Sayegh",
+   "employeeNo": "109496",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "SAMIR OMAR AL SEYEGH"
+  },
+  {
+   "displayName": "Dr.Waleed Khaleed Alhoshan",
+   "employeeNo": "263022",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "WALEED KHALEEL ALHOSHAN"
+  },
+  {
+   "displayName": "Dr.Ahmad Abdullah Ali Al-Saghir",
+   "employeeNo": "233626",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "AHMED ABDULLAH ALI ALSAGHIR"
+  },
+  {
+   "displayName": "Dr.Abdulrahman Ali Alomair",
+   "employeeNo": "308902",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "ABDULRAHMAN ALI ALOMAIR"
+  },
+  {
+   "displayName": "Dr.Yasser Ahmed Al Alhaddab",
+   "employeeNo": "322485",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "YASSER AHMED AL ALHADDAB"
+  },
+  {
+   "displayName": "Dr. Mohammed Saeed S Alharbi (oufi)",
+   "employeeNo": "192404-2",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "MOHAMMED ALOUFI"
+  },
+  {
+   "displayName": "Dr.Abdulrahman Hasan I Alfageeh",
+   "employeeNo": "336442",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "ABDULRAHMAN HASAN I ALFAGEEH"
+  },
+  {
+   "displayName": "Dr. Omar Mohammad A Aljebreen",
+   "employeeNo": "418469",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "OMAR MOHAMMAD ALJEBREEN"
+  },
+  {
+   "displayName": "Dr. Akeel Mohammed Almahdaly",
+   "employeeNo": "273922",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "AKEEL MOHAMMED A ALMAHDALY"
+  },
+  {
+   "displayName": "Dr.Rabea Hussameldin Habib",
+   "employeeNo": "461020",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "RABEA HUSSAMELDIN HABIB"
+  },
+  {
+   "displayName": "Dr.Abdullah Fahad M Alotaibi",
+   "employeeNo": "462884",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "ABDULLAH FAHAD M ALOTAIBI"
+  },
+  {
+   "displayName": "Dr.Faisal Sami Alshenaiber",
+   "employeeNo": "466984",
+   "specialty": "Orthopedic Surgery",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr. Talal Al Shehri",
+   "employeeNo": "378864",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "TALAL ABDULLAH ALSHEHRI"
+  },
+  {
+   "displayName": "Dr. Mohammed Saleh Al Harbi",
+   "employeeNo": "349022",
+   "specialty": "Orthopedic Surgery",
+   "reportName": "MOHAMMED AL HARBI"
+  },
+  {
+   "displayName": "Dr. Saad Al Asiri",
+   "employeeNo": "70099",
+   "specialty": "ENT",
+   "reportName": "SAAD MOHMD S ASIRI"
+  },
+  {
+   "displayName": "Prof. Surayie Al Dousary",
+   "employeeNo": "70998",
+   "specialty": "ENT",
+   "reportName": "SURAYIE HAMED M ALDOUSARY"
+  },
+  {
+   "displayName": "Dr. Ahmed Dkhyll",
+   "employeeNo": "101801",
+   "specialty": "ENT",
+   "reportName": "AHMED MOHAMMED AL DKHYYAL"
+  },
+  {
+   "displayName": "Dr. A'Aziz A'Rahman Al Qahtani",
+   "employeeNo": "105510",
+   "specialty": "ENT",
+   "reportName": "ABDULAZIZ ABDULRAHMAN ALQAHTANI"
+  },
+  {
+   "displayName": "Dr. Saad Al Saleh",
+   "employeeNo": "118790",
+   "specialty": "ENT",
+   "reportName": "SAAD ABDULRAZZAK M ALSALEH"
+  },
+  {
+   "displayName": "Dr. Ahmed Al Roqi",
+   "employeeNo": "139867",
+   "specialty": "ENT",
+   "reportName": "AHMAD ALROQI"
+  },
+  {
+   "displayName": "Dr. Hatem Ali AlZahrani",
+   "employeeNo": "170853",
+   "specialty": "ENT",
+   "reportName": "HATEM ALI M AL ZAHRANI"
+  },
+  {
+   "displayName": "Dr.Manal Ibrahim Bin Manie",
+   "employeeNo": "239040",
+   "specialty": "ENT",
+   "reportName": "MANAL IBRAHIM A BIN MANIE"
+  },
+  {
+   "displayName": "Dr.Riyadh Alhedaithy",
+   "employeeNo": "196753",
+   "specialty": "ENT",
+   "reportName": "RIYADH ALHEDAITHY"
+  },
+  {
+   "displayName": "Dr.Eman Abdullah Hajr",
+   "employeeNo": "255983",
+   "specialty": "ENT",
+   "reportName": "EMAN ABDULLAH HAJR"
+  },
+  {
+   "displayName": "Dr.Yazeed Abdulelah Al Sulaiman",
+   "employeeNo": "270063",
+   "specialty": "ENT",
+   "reportName": "YAZEED ABDULILAH SULAIMAN ALSULIMAN"
+  },
+  {
+   "displayName": "Dr.Turki Mohammed S Bin Mahfouz",
+   "employeeNo": "246502",
+   "specialty": "ENT",
+   "reportName": "TURKI MOHAMMED SALEM BIN MAHFUTH"
+  },
+  {
+   "displayName": "Dr.Abdulrahman Abdullah Al Humaizi",
+   "employeeNo": "163673",
+   "specialty": "ENT",
+   "reportName": "ABDULRAHMAN ABDULLAH H ALHUMAIZI"
+  },
+  {
+   "displayName": "Dr. Sameer Abdulrahman Al Bahkaly",
+   "employeeNo": "70647-2",
+   "specialty": "ENT",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr.Mohammed Sulaiman Halawani",
+   "employeeNo": "322486",
+   "specialty": "ENT",
+   "reportName": "MOHAMMED SULAIMAN S HALAWANI"
+  },
+  {
+   "displayName": "Dr. Khalid Fahad Alhuthaily",
+   "employeeNo": "330344",
+   "specialty": "ENT",
+   "reportName": "KHALID FAHAD A ALHUTHAILY"
+  },
+  {
+   "displayName": "Dr.Mohammed Abdullah Z Alshahrani",
+   "employeeNo": "355644",
+   "specialty": "ENT",
+   "reportName": "MOHAMMED ALSHAHRANI"
+  },
+  {
+   "displayName": "Dr.Mariam Saleh Alamro",
+   "employeeNo": "353223",
+   "specialty": "ENT",
+   "reportName": "MARIAM SALEH ALAMRO"
+  },
+  {
+   "displayName": "Dr. Mohammed Abdulkader I Jomah",
+   "employeeNo": "397577",
+   "specialty": "ENT",
+   "reportName": "MOHAMMED JOMAH"
+  },
+  {
+   "displayName": "Dr. Sharif Al Matrafi",
+   "employeeNo": "343901",
+   "specialty": "ENT",
+   "reportName": "SHARIF DHAHER THANI ALMATRAFI"
+  },
+  {
+   "displayName": "Dr. Faisal Rashed Alzahrani",
+   "employeeNo": "398131",
+   "specialty": "ENT",
+   "reportName": "FAISAL RASHED ALZAHRANI"
+  },
+  {
+   "displayName": "Dr. Nuha Al rayes",
+   "employeeNo": "185923",
+   "specialty": "ENT",
+   "reportName": "NUHA SALEM ALRAYES"
+  },
+  {
+   "displayName": "Dr.Alya Shujaa A Almutairi",
+   "employeeNo": "442775",
+   "specialty": "ENT",
+   "reportName": "ALYA SHUJAA A ALMUTAIRI"
+  },
+  {
+   "displayName": "Dr.Abdulaziz Saud A Alenazi",
+   "employeeNo": "399205",
+   "specialty": "ENT",
+   "reportName": "ABDULAZIZ SAUD ALENAZI"
+  },
+  {
+   "displayName": "Dr.Mohammed Tayeb O Hazazi",
+   "employeeNo": "443728",
+   "specialty": "ENT",
+   "reportName": "MOHAMMED TAYEB HAZAZI"
+  },
+  {
+   "displayName": "Dr.Ahmad Omar R Bogari",
+   "employeeNo": "397800",
+   "specialty": "ENT",
+   "reportName": "AHMAD BOGARI"
+  },
+  {
+   "displayName": "Dr.Ahmad Abdulaziz Al Dakhail",
+   "employeeNo": "458322",
+   "specialty": "ENT",
+   "reportName": "AHMAD ABDULAZIZ AL DAKHAIL"
+  },
+  {
+   "displayName": "Dr.Faisal Abdullah Alosamey",
+   "employeeNo": "458034",
+   "specialty": "ENT",
+   "reportName": "FAISAL ABDULLAH AHMED ALOSAMEY"
+  },
+  {
+   "displayName": "Dr.Mohammed Sultan A Albokashy",
+   "employeeNo": "463639",
+   "specialty": "ENT",
+   "reportName": "MOHAMMED SULTAN A ALBOKASHY"
+  },
+  {
+   "displayName": "Dr.Mohammed Fahad M Alateeq",
+   "employeeNo": "464744",
+   "specialty": "ENT",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr.Rawan Salem Alayed",
+   "employeeNo": "466457",
+   "specialty": "ENT",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr.Marzouqi Abdulaziz Salamah",
+   "employeeNo": "467278",
+   "specialty": "ENT",
+   "reportName": "MARZOUQI ABDULAZIZ SALAMAH"
+  },
+  {
+   "displayName": "Dr. Amal Hemidan",
+   "employeeNo": "70361",
+   "specialty": "Ophthalmology",
+   "reportName": "AMAL IBRAHIM N ALHEMIDAN"
+  },
+  {
+   "displayName": "Dr. Ali Al Orainy",
+   "employeeNo": "70540",
+   "specialty": "Ophthalmology",
+   "reportName": "ALI NASIR A ALORAINY"
+  },
+  {
+   "displayName": "Dr. FAHAD MANSOOR ALFARDAN",
+   "employeeNo": "70865",
+   "specialty": "Ophthalmology",
+   "reportName": "FAHAD MANSOOR F ALFARDAN"
+  },
+  {
+   "displayName": "DR. SULTAN EIDAH AAWAD AL ZAAIDI",
+   "employeeNo": "70898",
+   "specialty": "Ophthalmology",
+   "reportName": "SULTAN EIDAH A ALZAAIDI"
+  },
+  {
+   "displayName": "Dr. Alhazimi Amro Yosef Saud",
+   "employeeNo": "185363",
+   "specialty": "Ophthalmology",
+   "reportName": "AMRO YOSEF SAUD ALHAZIMI"
+  },
+  {
+   "displayName": "Dr.Mohammad Ayed Hazzazi",
+   "employeeNo": "205381",
+   "specialty": "Ophthalmology",
+   "reportName": "MOHAMMAD AYED ALHAZZAZI"
+  },
+  {
+   "displayName": "Dr.Saad Abdulaziz Alhaddab",
+   "employeeNo": "235519",
+   "specialty": "Ophthalmology",
+   "reportName": "SAAD ABDULAZIZ A HADDAB"
+  },
+  {
+   "displayName": "Dr.Nawaf Abdullah I Al-Fawaz",
+   "employeeNo": "244561",
+   "specialty": "Ophthalmology",
+   "reportName": "NAWAF ABDULLAH I AL-FAWAZ"
+  },
+  {
+   "displayName": "Dr. Mohammed Mubarak Aldossary",
+   "employeeNo": "274203",
+   "specialty": "Ophthalmology",
+   "reportName": "MOHAMMED MUBARAK A ALDOSSARY"
+  },
+  {
+   "displayName": "Dr. Shaker Osaywid Alreshidi",
+   "employeeNo": "315624",
+   "specialty": "Ophthalmology",
+   "reportName": "SHAKER OSAYWID EID ALRESHIDI"
+  },
+  {
+   "displayName": "Dr. Mansoor Alam Farooqi",
+   "employeeNo": "12337",
+   "specialty": "Ophthalmology",
+   "reportName": "MNSSOR ALAM FAROOQUI FAROUQUI"
+  },
+  {
+   "displayName": "Dr.Omar Saad M Alhadlaq",
+   "employeeNo": "356763",
+   "specialty": "Ophthalmology",
+   "reportName": "OMAR SAAD M ALHADLAQ"
+  },
+  {
+   "displayName": "Dr.Bader Mohammed S Alhazzaa",
+   "employeeNo": "399581",
+   "specialty": "Ophthalmology",
+   "reportName": "BADER MOHAMMED S ALHAZZAA"
+  },
+  {
+   "displayName": "Dr.Abdulrahman Saad Saud Alhomoud",
+   "employeeNo": "453169",
+   "specialty": "Ophthalmology",
+   "reportName": "ABDULRAHMAN ALHOMOUD"
+  },
+  {
+   "displayName": "Dr.Faisal Abdullah Al Rashed",
+   "employeeNo": "468923",
+   "specialty": "Ophthalmology",
+   "reportName": "FAISAL AL RASHED"
+  },
+  {
+   "displayName": "Dr.Abrar Khalid Alsalamah",
+   "employeeNo": "468924",
+   "specialty": "Ophthalmology",
+   "reportName": "ABRAR ALSALAMAH"
+  },
+  {
+   "displayName": "Dr.Yasser Ibrahim Althnayan",
+   "employeeNo": "463903",
+   "specialty": "Ophthalmology",
+   "reportName": "YASSER IBRAHIM ALTHNAYAN"
+  },
+  {
+   "displayName": "Dr.Bader Fahad N Alanazi",
+   "employeeNo": "464662",
+   "specialty": "Ophthalmology",
+   "reportName": "BADER FAHAD ALANAZI"
+  },
+  {
+   "displayName": "Dr.Khalid Mohammad Alshomar",
+   "employeeNo": "467320",
+   "specialty": "Ophthalmology",
+   "reportName": "KHALID MOHAMMAD ALSHOMAR"
+  },
+  {
+   "displayName": "Dr. Salem Mohammed S Alzaid",
+   "employeeNo": "436726",
+   "specialty": "Ophthalmology",
+   "reportName": null
+  },
+  {
+   "displayName": "Dr. Hamad Mohammed Alsulaiman",
+   "employeeNo": "472469",
+   "specialty": "Ophthalmology",
+   "reportName": "HAMAD MOHAMMED ALSULAIMAN"
+  },
+  {
+   "displayName": "Dr. Al Johara Mutawa- OB",
+   "employeeNo": "70228",
+   "specialty": "IVF - OB GYNE",
+   "reportName": "JAWHARA ABDULLAH M ALMOTAWA"
+  },
+  {
+   "displayName": "Dr. Dalal Suttam Theyab Al Shammeri",
+   "employeeNo": "148343",
+   "specialty": "IVF - OB GYNE",
+   "reportName": "DALAL SUTAM TH ALSHAMMARI"
+  },
+  {
+   "displayName": "Dr.Ibtesam Fawaz Khalaf Al-Shammari",
+   "employeeNo": "251362",
+   "specialty": "IVF - OB GYNE",
+   "reportName": "IBTESAM FAWAZ K ALSHAMMARI"
+  },
+  {
+   "displayName": "Dr. Hana Al Madani",
+   "employeeNo": "70462",
+   "specialty": "OB GYNE",
+   "reportName": "HANA IBRAHIM A ALMADANI"
+  },
+  {
+   "displayName": "Dr. Khalida Al Otaibi",
+   "employeeNo": "70391",
+   "specialty": "OB GYNE",
+   "reportName": "KHALIDAH HAMAD A ALOTAIBI"
+  },
+  {
+   "displayName": "Dr. Nadia Harbi",
+   "employeeNo": "70278",
+   "specialty": "OB GYNE",
+   "reportName": "NADIA SAAD A ALHARBI"
+  },
+  {
+   "displayName": "Dr.Yahya Abdulaziz Al Zahrani",
+   "employeeNo": "202190",
+   "specialty": "OB GYNE",
+   "reportName": "YAHYA ABDULAZIZ M ALZAHRANI"
+  },
+  {
+   "displayName": "Jawaher Thamer Al Bosieys",
+   "employeeNo": "196047",
+   "specialty": "OB GYNE",
+   "reportName": "JAWAHER THAMER AL BOSIEYS"
+  },
+  {
+   "displayName": "Dr.Noof Al-Ananzi",
+   "employeeNo": "236478",
+   "specialty": "OB GYNE",
+   "reportName": "NOOF AL-ANANZI"
+  },
+  {
+   "displayName": "Dr.Elham Abdulqader Bamanie",
+   "employeeNo": "239204",
+   "specialty": "OB GYNE",
+   "reportName": "ELHAM ABDULQADER BAMANIE"
+  },
+  {
+   "displayName": "Dr. Huda Abdulaziz Alshnaiber",
+   "employeeNo": "269362",
+   "specialty": "OB GYNE",
+   "reportName": "HUDA ABDULAZIZ A ALSHENAIBIR"
+  },
+  {
+   "displayName": "Dr.Yahya Mohammed Alyamani",
+   "employeeNo": "305202",
+   "specialty": "OB GYNE",
+   "reportName": "YAHYA MOHAMMED Y ALYAMANI"
+  },
+  {
+   "displayName": "Dr. Nawal Shahhad Hamed Al-Braikan",
+   "employeeNo": "326103",
+   "specialty": "OB GYNE",
+   "reportName": "NAWAL SHAHHAD HAMED AL-BRAIKAN"
+  },
+  {
+   "displayName": "Dr. Alla Battah Al Khezzi",
+   "employeeNo": "326262",
+   "specialty": "OB GYNE",
+   "reportName": "ALLA BATTAH AL KHEZZI"
+  },
+  {
+   "displayName": "Dr. Hanaa Hussain Mubarak",
+   "employeeNo": "335142",
+   "specialty": "OB GYNE",
+   "reportName": "HANA HUSSAIN M MUBARAK"
+  },
+  {
+   "displayName": "Dr. Aisha Al Asmari",
+   "employeeNo": "339622",
+   "specialty": "OB GYNE",
+   "reportName": "AISHA SULIMAN MOHAMMED ALASMARI"
+  },
+  {
+   "displayName": "Dr.Haitham Abdulhalim A Badr",
+   "employeeNo": "223234-2",
+   "specialty": "OB GYNE",
+   "reportName": "HAITHAM BADR"
+  },
+  {
+   "displayName": "Dr. Nawal Abdullah R Alharbi",
+   "employeeNo": "101548",
+   "specialty": "OB GYNE",
+   "reportName": "NAWAL AL HARBI"
+  },
+  {
+   "displayName": "Dr.Alwaleed Khalid Alammar",
+   "employeeNo": "463904",
+   "specialty": "Plastic Surgery",
+   "reportName": "ALWALEED KHALID ALAMMAR"
+  },
+  {
+   "displayName": "Dr.Ahmed Saleh M Alotaibi",
+   "employeeNo": "463902",
+   "specialty": "Plastic Surgery",
+   "reportName": "AHMED SALEH ALOTAIBI"
+  },
+  {
+   "displayName": "Dr. Mustafa Saud Alghanbar -Pedia",
+   "employeeNo": "70875",
+   "specialty": "Urology",
+   "reportName": "MUSTAFA SAUD S ALGHANBAR"
+  },
+  {
+   "displayName": "Dr. Yahya Ghazwani",
+   "employeeNo": "70906",
+   "specialty": "Urology",
+   "reportName": "YAHYA QASIM M GHAZWANI"
+  },
+  {
+   "displayName": "Dr. Fahad Al Yami",
+   "employeeNo": "127118",
+   "specialty": "Urology",
+   "reportName": "FAHAD ALI H ALYAMI"
+  },
+  {
+   "displayName": "Dr. Abdullah Al Khayal",
+   "employeeNo": "160285",
+   "specialty": "Urology",
+   "reportName": "ABDULLAH AL KHAYAL"
+  },
+  {
+   "displayName": "Dr. Ahmed A. Alasker",
+   "employeeNo": "162016",
+   "specialty": "Urology",
+   "reportName": "AHMED AL ASKER"
+  },
+  {
+   "displayName": "Dr. Abdullah Sultan Alessimi",
+   "employeeNo": "175802",
+   "specialty": "Urology",
+   "reportName": "ABDULLAH SULTAN D ALESSIMI"
+  },
+  {
+   "displayName": "Dr. Ibrahim Abdulaali",
+   "employeeNo": "173117",
+   "specialty": "Urology",
+   "reportName": "IBRAHIM ABDULAALI"
+  },
+  {
+   "displayName": "Dr.Abdullah Alfakhri",
+   "employeeNo": "205675",
+   "specialty": "Urology",
+   "reportName": "ABDULLAH ALFAKHRI"
+  },
+  {
+   "displayName": "Dr. Raed Abdullah Al Asmi",
+   "employeeNo": "268282",
+   "specialty": "Urology",
+   "reportName": "RAED ABDULLAH AL ASMI"
+  },
+  {
+   "displayName": "Dr. Khaled Kamel Bedaiwi",
+   "employeeNo": "267751",
+   "specialty": "Urology",
+   "reportName": "KHALED KAMEL BEDAIWI"
+  }
+ ],
+ "rejectionRules": [
+  {
+   "phrase": "Need Justification",
+   "category": "Need Medical Justification"
+  },
+  {
+   "phrase": "No indication",
+   "category": "Need Medical Justification"
+  },
+  {
+   "phrase": "FU NEW BMR",
+   "category": "Need Medical Justification"
+  },
+  {
+   "phrase": "Cancel Duplicated Service",
+   "category": "Technical"
+  },
+  {
+   "phrase": "lacking the laboratory work up",
+   "category": "Technical"
+  },
+  {
+   "phrase": "Cancel Not Covered Service",
+   "category": "Policy"
+  },
+  {
+   "phrase": "Change code",
+   "category": "Wrong Code"
+  },
+  {
+   "phrase": "Cancel As per patient request",
+   "category": "Others"
+  },
+  {
+   "phrase": "Cancel DAMA",
+   "category": "Others"
+  }
+ ]
+}

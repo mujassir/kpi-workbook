@@ -1,0 +1,9 @@
+**/bin
+**/obj
+**/node_modules
+web/.angular
+src/KpiWorkbook.Api/wwwroot
+**/data
+tests/reference-inputs
+.git
+sample-data

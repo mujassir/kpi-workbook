@@ -1,0 +1,16 @@
+# Local run: http://localhost:5240. The database (kpi.db), uploads and sign-in keys live in ./data (not in git).
+services:
+  kpi-workbook:
+    build: .
+    image: kpi-workbook:local
+    container_name: kpi-workbook
+    ports:
+      - "5240:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Local testing only: allows short passwords. Remove for real use (the default minimum is 10).
+      Auth__MinPasswordLength: "3"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+

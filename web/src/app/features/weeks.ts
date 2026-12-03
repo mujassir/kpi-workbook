@@ -1,0 +1,452 @@
+import { Component, computed, inject, input, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { API, Api } from '../core/api';
+import { Auth, toApiError } from '../core/auth';
+import { KpiWeekResult, KpiWeekSummary } from '../core/models';
+import { apiResource } from '../core/resource';
+import { WeekStore } from '../core/week';
+import { ACCEPT, KpiDrop, chipKind, dmy, fileSize, kpiText, weekLabel } from '../shared/kpi';
+import { Icon } from '../shared/icon';
+import { Col, UI } from '../shared/ui';
+
+/** Every week, newest first. */
+@Component({
+  selector: 'v-weeks',
+  imports: [RouterLink, ...UI],
+  template: `
+    <v-page title="Weeks" purpose="Each week is one upload of the three files, kept under its title. Open a week to change it or replace a file.">
+      <ng-container actions><a class="btn primary" routerLink="/weeks/new">New week</a></ng-container>
+      <section class="card">
+        <v-state [loading]="store.weeks.isLoading() && !store.weeks.value()" [error]="store.weeks.error()">
+          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" caption="Weeks" empty="No week yet. Add the first one with New week." />
+        </v-state>
+      </section>
+    </v-page>
+  `,
+})
+export class WeeksPage {
+  store = inject(WeekStore);
+  /** Always show the current list when the page opens. */
+  constructor() { this.store.refresh(); }
+  cols: Col<KpiWeekSummary>[] = [
+    { key: 'title', label: 'Title', link: r => `/weeks/${r.id}`, sub: r => weekLabel(r), minWidth: '18rem' },
+    { key: 'status', label: 'Status', type: 'chip', value: r => r.status || '—', chip: r => chipKind(r.status) },
+    { key: 'k1', label: 'OPD → OR', type: 'text', value: r => kpiText(r.kpis['K1'], '%') },
+    { key: 'k8', label: 'ER → OR', type: 'text', value: r => kpiText(r.kpis['K8'], '%') },
+    { key: 'k2', label: 'Insurance rejection', type: 'text', value: r => kpiText(r.kpis['K2'], '%') },
+    { key: 'k6', label: 'Same-day cancellation', type: 'text', value: r => kpiText(r.kpis['K6'], '%') },
+    { key: 'rows', label: 'Rows (adm. · approvals · canc.)', value: r => `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows}` },
+    { key: 'updatedBy', label: 'Last change', value: r => `${dmy(r.updatedAt)} · ${r.updatedBy}` },
+  ];
+}
+
+/** What the server found in one dropped file. */
+interface InspectFile { index: number; fileName: string; kind: Kind | null; rows: number; note: string | null; }
+interface Inspect {
+  files: InspectFile[]; weekStart: string | null; weekEnd: string | null; suggestedTitle: string | null;
+  existing: { id: string; title: string } | null; missing: Kind[];
+}
+type Kind = 'admissions' | 'approvals' | 'cancellations';
+/** One dropped file and the kind it is used as ('' = not used). */
+interface Dropped { file: File; found: InspectFile | null; kind: Kind | ''; }
+
+const KINDS: { kind: Kind; label: string; required: boolean }[] = [
+  { kind: 'admissions', label: 'Consolidated Admission Requests', required: true },
+  { kind: 'approvals', label: 'Approval Desk report', required: true },
+  { kind: 'cancellations', label: 'Same-day cancellations', required: false },
+];
+
+/** Drop the week's three files together: each one is recognised by its content, then confirmed and uploaded in one go. */
+@Component({
+  selector: 'v-new-week',
+  imports: [FormsModule, RouterLink, Icon, ...UI],
+  template: `
+    <v-page title="New week" purpose="Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. The week opens on the Overview.">
+      <section class="card">
+        <div class="zone" [class.over]="over()" [class.off]="busy()" (dragover)="dragOver($event)" (dragleave)="over.set(false)" (drop)="dropped($event)">
+          <input #picker type="file" multiple [accept]="ACCEPT.join(',')" (change)="picked(picker)" [disabled]="busy()" aria-label="Choose the week's files" />
+          <button type="button" class="target" (click)="picker.click()" [disabled]="busy()">
+            <v-icon name="data-import" [size]="26" />
+            <span><strong>{{ over() ? 'Drop the files' : 'Drop the three files here' }}</strong> or <u>browse</u> (select them together)</span>
+            <span class="faint">Consolidated Admission Requests · Approval Desk report · Same-day cancellations (optional) — {{ ACCEPT.join(' · ') }}</span>
+          </button>
+        </div>
+
+        @if (files().length) {
+          <table class="files">
+            <thead><tr><th>File</th><th>Recognised as</th><th class="num">Rows</th><th></th></tr></thead>
+            <tbody>
+              @for (d of files(); track d.file; let i = $index) {
+                <tr [class.unused]="!d.kind" [class.dup]="!!d.kind && dupKinds().has(d.kind)">
+                  <td class="fname"><div><strong [title]="d.file.name">{{ d.file.name }}</strong><span class="faint">{{ size(d.file.size) }}</span></div></td>
+                  <td>
+                    @if (reading() && !d.found) { <span class="faint">Reading…</span> }
+                    @else {
+                      <select [ngModel]="d.kind" (ngModelChange)="setKind(i, $event)" [disabled]="busy()" [attr.aria-label]="'Use ' + d.file.name + ' as'">
+                        @for (k of KINDS; track k.kind) { <option [value]="k.kind">{{ k.label }}</option> }
+                        <option value="">Not used</option>
+                      </select>
+                      @if (d.found && d.kind && d.found.kind !== d.kind) { <span class="warn">changed by hand (detected: {{ kindLabel(d.found.kind) }})</span> }
+                      @if (d.found?.note) { <span class="warn">{{ d.found!.note }}</span> }
+                      @if (d.kind && dupKinds().has(d.kind)) { <span class="bad">Two files are marked as {{ kindLabel(d.kind) }}.</span> }
+                    }
+                  </td>
+                  <td class="num">{{ d.found && d.found.kind === d.kind ? d.found.rows.toLocaleString() : '—' }}</td>
+                  <td class="x"><button type="button" class="icon" (click)="remove(i)" [disabled]="busy()" [attr.aria-label]="'Remove ' + d.file.name"><v-icon name="close" [size]="14" /></button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+          <ul class="slots">
+            @for (k of KINDS; track k.kind) {
+              <li [class.ok]="has(k.kind)" [class.miss]="!has(k.kind) && k.required">
+                <v-icon [name]="has(k.kind) ? 'check' : 'close'" [size]="12" />
+                {{ k.label }} @if (!has(k.kind)) { <span>— {{ k.required ? 'missing' : 'none (optional)' }}</span> }
+              </li>
+            }
+          </ul>
+        }
+
+        @if (existing(); as w) {
+          <p class="notice bad">The week {{ weekText() }} already exists as “{{ w.title }}”.
+            <a class="open" [routerLink]="['/weeks', w.id]">Open {{ w.title }}</a> to replace its files, or delete it first.</p>
+        }
+
+        <form class="upload" (submit)="create($event)">
+          <label class="wide">Title <input name="title" [(ngModel)]="title" maxlength="200" placeholder="e.g. Week 22-28 Nov" required [class.invalid]="!!sameTitle()" />
+            @if (sameTitle(); as w) { <span class="clash">A week is already called “{{ w.title }}”. <a [routerLink]="['/weeks', w.id]">Open it</a> or choose another title.</span> }
+            @else if (titleAuto()) { <span class="faint">Suggested from the request dates; change it if you like</span> }</label>
+          <label>Week start (Sunday) <input type="date" name="weekStart" [(ngModel)]="weekStart" [class.invalid]="!!sameWeek()" />
+            @if (sameWeek(); as w) { <span class="clash">{{ label(w) }} already exists as “{{ w.title }}”. <a [routerLink]="['/weeks', w.id]">Open it</a> to replace its files.</span> }
+            @else if (found()?.weekStart && !weekStart) { <span class="faint">Blank = from the request dates: {{ weekText() }}</span> }
+            @else { <span class="faint">Blank = from the admission request dates</span> }</label>
+          <label>Elective cases performed <input type="number" name="elective" min="0" [(ngModel)]="elective" />
+            <span class="faint">For the same-day cancellation rate</span></label>
+          <div class="wide row">
+            <button class="btn primary" type="submit" [disabled]="!canUpload()">{{ busy() ? 'Reading the files…' : 'Upload and calculate' }}</button>
+            @if (!busy() && !error()) { <span class="faint">{{ readyText() }}</span> }
+            @if (error()) { <span class="notice bad">{{ error() }}@if (errorWeek()) { <a class="open" [routerLink]="['/weeks', errorWeek()]">Open {{ weekTitle(errorWeek()!) }}</a> }</span> }
+          </div>
+        </form>
+        <p class="faint" style="margin:10px 0 0">Files are recognised by their header text: AdmissionRequestNo and AdmissionRequestDate for the admission requests, ApprovalStatus and ApprovalType (sheet "All") for the Approval Desk report, and a DATE heading in column A for the cancellation form, which is read by position: date, patient name, patient ID, surgeon, procedure, —, specify reason, cancellation reason, rescheduled (Yes / No).</p>
+      </section>
+    </v-page>
+  `,
+  styles: `
+    input[type=file] { display: none; }
+    .zone { border-radius: var(--radius-sm); transition: background .15s, box-shadow .15s; }
+    .zone.over .target { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
+    .zone.off { opacity: .6; }
+    .target { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; justify-items: center; gap: 6px; text-align: center; padding: 28px 12px;
+              border: 1.5px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--text-2); font-size: 14px; background: var(--surface-2); }
+    .target:hover:not(:disabled), .target:focus-visible { border-color: var(--accent); color: var(--accent-strong); }
+    .target:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+    .target u { color: var(--accent-strong); text-underline-offset: 2px; }
+    .target .faint { font-size: 12px; }
+    .files { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+    .files th { text-align: left; font-size: 12px; color: var(--text-3); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .files td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .files .fname { width: 40%; }
+    .files .fname div { display: grid; gap: 2px; min-width: 200px; }
+    .files .fname strong { overflow-wrap: anywhere; }
+    .files select { min-width: 240px; }
+    .files .warn, .files .bad { display: block; font-size: 12px; margin-top: 3px; }
+    .files .warn { color: var(--warn, var(--text-3)); }
+    .files .bad { color: var(--bad); }
+    .files tr.unused td { color: var(--text-3); }
+    .files tr.dup td { background: color-mix(in srgb, var(--bad) 6%, transparent); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .x { width: 1%; }
+    .icon { all: unset; cursor: pointer; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: var(--text-3); }
+    .icon:hover { background: var(--border); color: var(--text); }
+    .icon:focus-visible { outline: 2px solid var(--accent); }
+    .slots { list-style: none; padding: 0; margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
+    .slots li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+                background: var(--surface-2); border: 1px solid var(--border); color: var(--text-3); }
+    .slots li span { font-weight: 400; }
+    .slots li.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, var(--border)); }
+    .slots li.miss { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
+    .notice { margin: 14px 0 0; }
+    .upload { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 16px; margin-top: 16px; }
+    .upload label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+    .upload label span { font-weight: 400; font-size: 12px; }
+    .upload .wide { grid-column: 1 / -1; }
+    .upload .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .upload input { max-width: 420px; }
+    .open { margin-left: 8px; font-weight: 600; white-space: nowrap; }
+    .upload input.invalid { border-color: var(--bad); }
+    .upload .clash { color: var(--bad); }
+  `,
+})
+export class NewWeekPage {
+  private api = inject(Api);
+  private router = inject(Router);
+  private store = inject(WeekStore);
+  /** Compare against the current list of weeks. */
+  constructor() { this.store.refresh(); }
+  ACCEPT = ACCEPT; KINDS = KINDS; size = fileSize; label = weekLabel;
+
+  files = signal<Dropped[]>([]);
+  found = signal<Inspect | null>(null);
+  reading = signal(false);
+  over = signal(false);
+  private titleV = signal('');
+  private weekV = signal('');
+  /** True while the title is the suggested one (so a new suggestion may replace it). */
+  titleAuto = signal(false);
+  get title(): string { return this.titleV(); }
+  set title(v: string) { this.titleV.set(v ?? ''); this.titleAuto.set(false); }
+  get weekStart(): string { return this.weekV(); }
+  set weekStart(v: string) { this.weekV.set(v ?? ''); }
+  elective: number | null = null;
+  busy = signal(false);
+  error = signal<string | null>(null);
+  errorWeek = signal<string | null>(null);
+  weekTitle = (id: string) => this.store.weeks.value()?.find(w => w.id === id)?.title ?? 'that week';
+  kindLabel = (k: Kind | null) => KINDS.find(x => x.kind === k)?.label ?? 'not recognised';
+
+  has = (k: Kind) => this.files().some(d => d.kind === k);
+  dupKinds = computed(() => {
+    const seen = new Set<string>(), dup = new Set<string>();
+    for (const d of this.files()) if (d.kind) (seen.has(d.kind) ? dup : seen).add(d.kind);
+    return dup;
+  });
+  weekText = computed(() => { const f = this.found(); return f?.weekStart && f.weekEnd ? weekLabel({ weekStart: f.weekStart, weekEnd: f.weekEnd }) : ''; });
+  /** The week the dates in the admission file fall on already exists (only when no week start is typed). */
+  existing = computed(() => this.weekV() || !this.has('admissions') ? null : this.found()?.existing ?? null);
+
+  sameTitle = computed(() => {
+    const t = this.titleV().trim().toLowerCase();
+    return t ? (this.store.weeks.value() ?? []).find(w => w.title.trim().toLowerCase() === t) ?? null : null;
+  });
+  sameWeek = computed(() => {
+    const v = this.weekV();
+    if (!v) return null;
+    const d = new Date(v + 'T00:00:00Z');
+    if (isNaN(d.getTime())) return null;
+    d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+    const sunday = d.toISOString().slice(0, 10);
+    return (this.store.weeks.value() ?? []).find(w => w.weekStart.slice(0, 10) === sunday) ?? null;
+  });
+
+  readyText = computed(() => {
+    if (!this.files().length) return 'Drop the files to begin.';
+    if (this.reading()) return 'Reading the files…';
+    const missing = KINDS.filter(k => k.required && !this.has(k.kind)).map(k => k.label);
+    if (missing.length) return `Not found among the files: ${missing.join(' and ')}.`;
+    if (this.dupKinds().size) return 'Mark each kind on one file only.';
+    if (!this.titleV().trim()) return 'Give the week a title.';
+    if (this.existing()) return 'This week already exists: open it to replace its files.';
+    if (this.sameTitle() || this.sameWeek()) return 'Change the title or week start above.';
+    return 'Ready.';
+  });
+  canUpload = computed(() => !this.busy() && !this.reading() && this.has('admissions') && this.has('approvals') && !this.dupKinds().size
+    && !!this.titleV().trim() && !this.sameTitle() && !this.sameWeek() && !this.existing());
+
+  dragOver(e: DragEvent): void { e.preventDefault(); if (!this.busy()) this.over.set(true); }
+  dropped(e: DragEvent): void {
+    e.preventDefault(); this.over.set(false);
+    if (!this.busy() && e.dataTransfer?.files?.length) this.add(Array.from(e.dataTransfer.files));
+  }
+  picked(el: HTMLInputElement): void { const f = Array.from(el.files ?? []); el.value = ''; if (f.length) this.add(f); }
+  remove(i: number): void { this.files.update(l => l.filter((_, j) => j !== i)); this.inspect(); }
+  setKind(i: number, kind: Kind | ''): void { this.files.update(l => l.map((d, j) => j === i ? { ...d, kind } : d)); }
+
+  private add(list: File[]): void {
+    this.error.set(null); this.errorWeek.set(null);
+    const bad = list.filter(f => !ACCEPT.some(a => f.name.toLowerCase().endsWith(a)));
+    if (bad.length) this.error.set(`Skipped ${bad.map(f => f.name).join(', ')}: use ${ACCEPT.join(', ')} files.`);
+    const keep = list.filter(f => !bad.includes(f));
+    // A file with the same name replaces the earlier one.
+    this.files.update(l => [...l.filter(d => !keep.some(f => f.name === d.file.name)), ...keep.map(file => ({ file, found: null, kind: '' as const }))]);
+    this.inspect();
+  }
+
+  /** Ask the server what each file is; files the user already marked by hand keep their choice. */
+  private reads = 0;
+  private async inspect(): Promise<void> {
+    const list = this.files();
+    const n = ++this.reads;
+    if (!list.length) { this.found.set(null); this.reading.set(false); return; }
+    const body = new FormData();
+    list.forEach(d => body.append('files', d.file));
+    this.reading.set(true);
+    try {
+      const r = await firstValueFrom(this.api.post<Inspect>('kpi/weeks/inspect', body));
+      if (n !== this.reads) return; // the list changed meanwhile; a newer read is on its way
+      const taken = new Set<string>();
+      this.files.set(list.map((d, i) => {
+        const found = r.files[i] ?? null;
+        const manual = d.found && d.kind !== (d.found.kind ?? '');
+        let kind: Kind | '' = manual ? d.kind : found?.kind ?? '';
+        if (!manual && kind && taken.has(kind)) kind = '';
+        if (kind) taken.add(kind);
+        return { ...d, found, kind };
+      }));
+      this.found.set(r);
+      if (r.suggestedTitle && (!this.titleV().trim() || this.titleAuto())) { this.titleV.set(r.suggestedTitle); this.titleAuto.set(true); }
+    } catch (err) { if (n === this.reads) this.error.set(toApiError(err).message); }
+    finally { if (n === this.reads) this.reading.set(false); }
+  }
+
+  async create(e: Event): Promise<void> {
+    e.preventDefault();
+    this.error.set(null); this.errorWeek.set(null);
+    if (!this.canUpload()) { this.error.set(this.readyText() === 'Ready.' ? 'Fix the items above first.' : this.readyText()); return; }
+    const body = new FormData();
+    body.append('title', this.titleV().trim());
+    if (this.weekV()) body.append('weekStart', this.weekV());
+    if (this.elective !== null && this.elective !== undefined && String(this.elective) !== '') body.append('electiveCasesPerformed', String(this.elective));
+    for (const d of this.files()) if (d.kind) body.append(d.kind, d.file);
+    this.busy.set(true);
+    try {
+      const r = await firstValueFrom(this.api.post<KpiWeekResult>('kpi/weeks', body));
+      this.store.refresh();
+      await this.router.navigate(['/dashboards/overview'], { queryParams: { week: r.week.id } });
+    } catch (err) { const a = toApiError(err); this.error.set(a.message); this.errorWeek.set(a.weekId ?? null); }
+    finally { this.busy.set(false); }
+  }
+}
+
+/** One week: title, elective cases, reporting week, its files (replace or download), delete (admin). */
+@Component({
+  selector: 'v-week-details',
+  imports: [FormsModule, RouterLink, KpiDrop, Icon, ...UI],
+  template: `
+    @if (week(); as r) {
+      <v-page [title]="r.week.title" [purpose]="label(r.week) + ' · Sunday–Saturday' + (r.week.weekStartFixed ? ' (set by hand)' : ' (from the request dates)')">
+        <ng-container actions>
+          <v-chip [value]="r.week.status" [kind]="chip(r.week.status)" />
+          <a class="btn" routerLink="/dashboards/overview" [queryParams]="{ week: r.week.id }">Dashboards</a>
+          <a class="btn" routerLink="/data-checks" [queryParams]="{ week: r.week.id }">Data checks</a>
+        </ng-container>
+        @if (error()) { <p class="notice bad">{{ error() }}@if (errorWeek()) { <a class="open" [routerLink]="['/weeks', errorWeek()]">Open {{ weekTitle(errorWeek()!) }}</a> }</p> }
+        @if (saved()) { <p class="notice">Saved. The KPIs were recalculated.</p> }
+        <div class="grid two">
+          <section class="card">
+            <h2>Week</h2>
+            <form class="edit" (submit)="save($event)">
+              <label>Title <input name="t" [(ngModel)]="eTitle" maxlength="200" /></label>
+              <label>Elective cases performed <input type="number" min="0" name="e" [(ngModel)]="eElective" /></label>
+              <label>Week start (Sunday) <input type="date" name="w" [(ngModel)]="eWeek" />
+                <span class="faint">Clear it to follow the admission request dates again.</span></label>
+              <div class="row">
+                <button class="btn primary" type="submit" [disabled]="busy()">Save</button>
+                @if (auth.isAdmin()) { <button class="btn danger" type="button" (click)="remove()" [disabled]="busy()">Delete this week</button> }
+              </div>
+            </form>
+          </section>
+          <section class="card">
+            <h2>Files</h2>
+            <p class="muted">Uploading a file again replaces that file's rows; the KPIs are recalculated.</p>
+            @for (f of files(r); track f.kind) {
+              <v-kpi-drop class="file" mode="replace" [label]="f.label" [hint]="(f.name ?? 'not uploaded') + ' · ' + f.rows + ' rows'" [disabled]="busy()" (chosen)="replace(f.kind, $event)" />
+              @if (f.name) { <a class="dl" [href]="API + '/kpi/weeks/' + r.week.id + '/files/' + f.kind">Download {{ f.name }}</a> }
+            }
+            <p class="faint">Added {{ dmy(r.week.createdAt) }} by {{ r.week.createdBy }} · last change {{ dmy(r.week.updatedAt) }} by {{ r.week.updatedBy }}</p>
+          </section>
+        </div>
+        <section class="card output">
+          <div>
+            <h2>Output</h2>
+            <p class="muted">The week's results as an Excel workbook, with the output tabs of the WDS workbook:
+              KPI Ref · Dashboard #1 OPD · Dashboard #2 ER · Dashboard #3 Booking · Rejection Reasons · Cancellations · Above target · Trends (every week up to this one) · Data checks,
+              then the three input tabs with the rows as uploaded.</p>
+          </div>
+          <a class="btn primary" [href]="API + '/kpi/weeks/' + r.week.id + '/export'" download>
+            <v-icon name="data-import" [size]="16" /> Download Excel output
+          </a>
+        </section>
+      </v-page>
+    } @else {
+      <v-page title="Week"><v-state [loading]="res.isLoading()" [error]="res.error()"><p class="faint">Loading the week…</p></v-state></v-page>
+    }
+  `,
+  styles: `
+    .edit { display: grid; gap: 12px; }
+    .edit label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); max-width: 360px; }
+    .edit label span { font-weight: 400; font-size: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .file { margin-top: 8px; }
+    .dl { display: inline-block; font-size: 12px; margin: 4px 0 6px 2px; }
+    .btn.danger { color: var(--bad); }
+    .open { margin-left: 8px; font-weight: 600; white-space: nowrap; }
+    .output { margin-top: 14px; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .output h2 { margin: 0 0 4px; }
+    .output p { margin: 0; max-width: 760px; }
+    .output .btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; white-space: nowrap; }
+    .output v-icon { transform: rotate(180deg); }
+  `,
+})
+export class WeekDetailsPage {
+  private api = inject(Api);
+  private router = inject(Router);
+  private store = inject(WeekStore);
+  auth = inject(Auth);
+  API = API;
+  id = input.required<string>();
+  res = apiResource<KpiWeekResult>(() => `kpi/weeks/${this.id()}`);
+  private updated = signal<KpiWeekResult | null>(null);
+  week = computed(() => { const u = this.updated(); return u && u.week.id === this.id() ? u : this.res.value() ?? null; });
+  busy = signal(false);
+  error = signal<string | null>(null);
+  saved = signal(false);
+  errorWeek = signal<string | null>(null);
+  weekTitle = (id: string) => this.store.weeks.value()?.find(w => w.id === id)?.title ?? 'that week';
+  eTitle = ''; eElective: number | null = null; eWeek = '';
+  label = weekLabel; chip = chipKind; dmy = dmy;
+  private filledFor = '';
+
+  /** Fill the form once each time a week (or a newer version of it) arrives. */
+  ngDoCheck(): void {
+    const r = this.week();
+    if (r && this.filledFor !== r.week.id + r.week.updatedAt) this.fill(r);
+  }
+
+  private fill(r: KpiWeekResult): void {
+    this.filledFor = r.week.id + r.week.updatedAt;
+    this.eTitle = r.week.title; this.eElective = r.week.electiveCasesPerformed; this.eWeek = r.week.weekStartFixed ? r.week.weekStart : '';
+  }
+
+  files(r: KpiWeekResult) {
+    return [
+      { kind: 'admissions', label: '1 · Consolidated Admission Requests', name: r.week.admissionFile, rows: r.week.admissionRows },
+      { kind: 'approvals', label: '2 · Approval Desk report', name: r.week.approvalFile, rows: r.week.approvalRows },
+      { kind: 'cancellations', label: '3 · Same-day cancellations', name: r.week.cancellationFile, rows: r.week.cancellationRows },
+    ];
+  }
+
+  async save(e: Event): Promise<void> {
+    e.preventDefault();
+    await this.run(() => {
+      const elective = this.eElective === null || String(this.eElective) === '' ? null : Number(this.eElective);
+      return firstValueFrom(this.api.patch<KpiWeekResult>(`kpi/weeks/${this.id()}`,
+        { title: this.eTitle, electiveCasesPerformed: elective, weekStart: this.eWeek || null, weekAutomatic: !this.eWeek }));
+    });
+  }
+
+  async replace(kind: string, f: File): Promise<void> {
+    const body = new FormData();
+    body.append('file', f);
+    await this.run(() => firstValueFrom(this.api.post<KpiWeekResult>(`kpi/weeks/${this.id()}/files/${kind}`, body)));
+  }
+
+  private async run(call: () => Promise<KpiWeekResult>): Promise<void> {
+    this.busy.set(true); this.error.set(null); this.errorWeek.set(null); this.saved.set(false);
+    try { this.updated.set(await call()); this.saved.set(true); this.store.refresh(); }
+    catch (err) { const a = toApiError(err); this.error.set(a.message); this.errorWeek.set(a.weekId ?? null); }
+    finally { this.busy.set(false); }
+  }
+
+  async remove(): Promise<void> {
+    if (!confirm(`Delete "${this.week()?.week.title}" with its files and rows? This cannot be undone.`)) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.delete(`kpi/weeks/${this.id()}`));
+      this.store.refresh();
+      await this.router.navigate(['/weeks']);
+    } catch (err) { this.error.set(toApiError(err).message); this.busy.set(false); }
+  }
+}

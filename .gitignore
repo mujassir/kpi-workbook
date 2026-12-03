@@ -1,0 +1,16 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+node_modules/
+web/dist/
+web/.angular/
+src/KpiWorkbook.Api/wwwroot/
+# Runtime data: the SQLite file and uploaded files hold patient data. Never commit.
+data/
+**/data/
+# Reference-week input files for the tests hold patient data. Kept outside the repo.
+tests/reference-inputs/
+publish/
+.DS_Store
