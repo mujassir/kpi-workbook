@@ -1,4 +1,4 @@
-# Running ORT Dashboard on Windows IIS
+# Running OR Performance Dashboard on Windows IIS
 
 ## Build the package
 

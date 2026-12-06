@@ -1,132 +1,202 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { API } from '../core/api';
 import { Auth } from '../core/auth';
 import { formatDec } from '../core/decimal';
-import { ApprovalGroup, CancellationCase, Check, ClinicConversion, DoctorCount, KpiValue, KpiWeekResult, LeadCase, ReasonCount, StatusCount, Trends, TrendSeries } from '../core/models';
+import { HospitalStore } from '../core/hospital';
+import {
+  ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicConversion, ClinicRequests, DoctorCount, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
+  KpiCompare, KpiValue, KpiWeekResult, LeadCase, ReasonCount, Room, StatusCount, Trends, TrendSeries,
+} from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { BarRow, CHARTS, ChartSeries } from '../shared/charts';
-import { KpiCard, chipKind, dmy, kpiText, weekLabel } from '../shared/kpi';
+import { Download } from '../shared/download';
+import { KpiCard, KpiInfo, Spark, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
 import { Col, UI } from '../shared/ui';
 
-export type View = 'overview' | 'opd' | 'er' | 'booking' | 'cancellations' | 'rejections' | 'above' | 'checks';
+export type View = 'overview' | 'opd' | 'er' | 'booking' | 'intraop' | 'supporting' | 'cancellations' | 'rejections' | 'above' | 'checks';
 
 const TITLES: Record<View, { title: string; purpose: string }> = {
-  overview: { title: 'Overview', purpose: 'The eight weekly KPIs against baseline and target.' },
-  opd: { title: 'A · OPD admission request to OR', purpose: 'OPD requests to OR, lead times, insurance rejection and the doctor rankings.' },
-  er: { title: 'B · ER admission request to OR', purpose: 'ER requests and their OR conversion, by clinic.' },
-  booking: { title: 'C · Booking', purpose: 'Same-day cancellations and rescheduling.' },
+  overview: { title: 'Overview', purpose: 'The headline KPIs and every KPI against the previous week.' },
+  opd: { title: 'OPD admission request to OR', purpose: 'Clinic conversion, lead times, insurance rejection and the doctors.' },
+  er: { title: 'ER admission request to surgery', purpose: 'ER requests that reached surgery within 14 days, by clinic.' },
+  booking: { title: 'Booking', purpose: 'Same-day cancellations, rescheduling and no-shows.' },
+  intraop: { title: 'Intra-op', purpose: 'Theatre time, on-time starts, turnover and OR utilisation.' },
+  supporting: { title: 'Supporting KPIs', purpose: 'Volumes, insurance approval and pending cases, and the data quality of the week.' },
   cancellations: { title: 'Same-day cancellations', purpose: 'The rows of the cancellations file. Only rows dated inside the week are counted.' },
-  rejections: { title: 'Insurance rejections', purpose: 'DisApproved INPATIENT approvals in the surgical clinics, with the category the rejection mapping gives them.' },
-  above: { title: 'Above-target cases', purpose: 'OPD cases whose lead time is above the target, worst first.' },
-  checks: { title: 'Data checks', purpose: 'The workbook’s START HERE status list. READY when nothing reads CHECK.' },
+  rejections: { title: 'Insurance rejections', purpose: 'DisApproved approvals in scope, with their category: Policy, Medical, Technical or Unclassified.' },
+  above: { title: 'Above-target cases', purpose: 'OPD cases whose lead time is above the target, worst first. Patient IDs are masked.' },
+  checks: { title: 'Data checks', purpose: 'READY when nothing reads CHECK.' },
 };
 
-/** Every dashboard of the selected week (the week picker at the top). Which one comes from the route. */
+const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate * 100;
+
+/** Every dashboard of the selected hospital and week (the pickers at the top). Which one comes from the route. */
 @Component({
   selector: 'v-dashboard',
-  imports: [RouterLink, KpiCard, ...CHARTS, ...UI],
+  imports: [RouterLink, KpiCard, KpiInfo, Spark, Download, ...CHARTS, ...UI],
   template: `
-    <v-page [title]="t().title" [purpose]="purpose()">
+    <v-page [title]="pageTitle()" [purpose]="purpose()">
+      <ng-container actions>
+        @if (store.result.value(); as r) {
+          @if (view() === 'overview') {
+            <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="OR Performance.xlsx" />
+          }
+        }
+      </ng-container>
       <v-state [loading]="(store.weeks.isLoading() && !store.weeks.value()) || (store.result.isLoading() && !store.result.value())" [error]="store.weeks.error() || store.result.error()">
         @if (store.weeks.value()?.length === 0) {
           <section class="card empty">
-            <h2>No week yet</h2>
-            <p class="muted">Upload the three files of a week to see its dashboards.</p>
-            <a class="btn primary" routerLink="/weeks/new">New week</a>
+            <h2>No week yet for {{ hospitals.current()?.name }}</h2>
+            <p class="muted">Upload the three files of a week to see this hospital's dashboards.</p>
+            <a class="btn primary" routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add week</a>
           </section>
         } @else if (store.result.value(); as r) {
           @switch (view()) {
             @case ('overview') {
-              <h2 class="sec">A · OPD admission request to OR</h2>
+              <h2 class="sec">Headline KPIs</h2>
               <div class="grid kpis">
-                @for (c of ['K1', 'K2', 'K3', 'K4', 'K5']; track c) { <v-kpi-card [kpi]="k(r, c)" /> }
+                @for (k of group(r, 'A'); track k.code) { <v-kpi-card [kpi]="k" [cmp]="c(k.code)" /> }
               </div>
-              <h2 class="sec">B · ER admission request to OR</h2>
-              <div class="grid kpis"><v-kpi-card [kpi]="k(r, 'K8')" /></div>
-              <h2 class="sec">C · Booking</h2>
-              <div class="grid kpis"><v-kpi-card [kpi]="k(r, 'K6')" /> <v-kpi-card [kpi]="k(r, 'K7')" /></div>
-              <section class="card" style="margin-top:14px">
-                <h2>This week's data</h2>
-                <dl class="kv">
-                  <dt>Admission requests file</dt><dd>{{ r.week.admissionFile ?? '—' }} · {{ r.week.admissionRows }} rows</dd>
-                  <dt>Approval Desk file</dt><dd>{{ r.week.approvalFile ?? '—' }} · {{ r.week.approvalRows }} rows</dd>
-                  <dt>Cancellations file</dt><dd>{{ r.week.cancellationFile ?? 'not uploaded' }} · {{ r.week.cancellationRows }} rows</dd>
-                  <dt>Elective cases performed</dt><dd>{{ r.week.electiveCasesPerformed ?? 'not entered' }}</dd>
-                  <dt>Data checks</dt><dd><a routerLink="/data-checks" [queryParams]="{ week: r.week.id }">{{ r.week.status === 'READY' ? 'Ready — none failed' : 'Some need attention' }}</a></dd>
-                </dl>
+              <section class="card" style="margin-top:16px">
+                <h2>Every KPI — this week against the previous week</h2>
+                <p class="muted">Change in percentage points for rates. Green = better, red = worse, by the KPI's direction. The trend shows the last 8 weeks of this hospital.</p>
+                <div class="scroll">
+                  <table class="cmp">
+                    <thead><tr><th>KPI</th><th class="n">This week</th><th class="n">Previous</th><th class="n">Change</th><th>Trend</th><th class="n">4-week rolling</th><th class="n">Target</th><th>Status</th></tr></thead>
+                    @for (g of groups; track g) {
+                      <tbody>
+                        <tr class="grp"><th colspan="8">{{ groupName(g) }}</th></tr>
+                        @for (k of group(r, g); track k.code) {
+                          <tr>
+                            <td><span class="code">{{ k.code }}</span> {{ k.name }} <v-kpi-info [kpi]="k" /></td>
+                            <td class="n strong">{{ kt(k.value, k.unit) }}</td>
+                            <td class="n">{{ kt(c(k.code)?.previous, k.unit) }}</td>
+                            <td class="n" [class]="'n ' + (c(k.code)?.direction ?? '')">{{ arrow(c(k.code)?.direction, c(k.code)?.change) }} {{ ct(c(k.code)?.change, k.unit) }}</td>
+                            <td><v-spark [values]="c(k.code)?.trend ?? []" [direction]="c(k.code)?.direction" [label]="k.name" /></td>
+                            <td class="n">{{ kt(c(k.code)?.rolling4, k.unit) }}</td>
+                            <td class="n">{{ kt(k.target, k.unit) }}</td>
+                            <td><span [class]="'st ' + k.status">{{ statusWord(k) }}</span></td>
+                          </tr>
+                        }
+                      </tbody>
+                    }
+                  </table>
+                </div>
               </section>
             }
             @case ('opd') {
               <div class="grid kpis">
-                @for (c of ['K1', 'K2', 'K3', 'K4', 'K5']; track c) { <v-kpi-card [kpi]="k(r, c)" /> }
+                @for (code of ['A1', 'A2', 'A3', 'A4', 'A5']; track code) { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> }
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
-                  <h2>1.1 OR conversion rate by speciality</h2>
-                  <p class="muted">The 13 OPD clinics with the most requests this week (latest request per patient), by conversion rate.</p>
-                  <v-hbars [rows]="conversionBars(r)" [series]="rateSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
+                  <h2>B1 · Surgical clinic conversion by clinic</h2>
+                  @if (hasOpdEntries(r)) {
+                    <p class="muted">Surgeries this week for OPD patients ÷ OPD consultations entered on the week.</p>
+                    <v-hbars [rows]="conversionBars(r)" [series]="rateSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
+                  } @else {
+                    <p class="muted">The OPD consultations per clinic are not in the three files. Enter them on the <a [routerLink]="['/weeks', r.week.id]">week's details</a> to get A1.</p>
+                  }
+                  <v-table [rows]="r.opd.conversion" [columns]="conversionCols" caption="Conversion by clinic" />
                 </section>
                 <section class="card">
-                  <h2>2.1 Insurance rejection reasons</h2>
-                  <v-table [rows]="r.insurance.reasons" [columns]="reasonCols" caption="Rejection reasons" [total]="{ reason: 'Total', count: sum(r.insurance.reasons), share: sum(r.insurance.reasons) ? 1 : null }" />
-                  <p class="faint">{{ r.insurance.rejections - r.insurance.uncategorised }} of {{ r.insurance.rejections }} rejections categorised.
-                    @if (r.insurance.uncategorised) { <a routerLink="/dashboards/rejections" [queryParams]="{ week: r.week.id }">See the uncategorised</a> }</p>
-                  <h2 style="margin-top:14px">Approval status (INPATIENT, surgical clinics)</h2>
+                  <h2>B4 · Insurance rejection categories</h2>
+                  <v-table [rows]="r.insurance.reasons" [columns]="reasonCols" caption="Rejection categories" [total]="{ reason: 'Total', count: sum(r.insurance.reasons), share: sum(r.insurance.reasons) ? 1 : null }" />
+                  <p class="faint">{{ r.insurance.reasonsFromReport ? 'Categories from the report\\'s rejection reasons sheet.' : 'Categories from the rejection reason mapping in Settings.' }}
+                    @if (r.insurance.duplicatesRemoved) { {{ r.insurance.duplicatesRemoved }} duplicate approval rows removed. }
+                    <a routerLink="/dashboards/rejections" [queryParams]="{ week: r.week.id }">See every rejection</a></p>
+                  <h2 style="margin-top:14px">Approval status (in scope)</h2>
                   <v-table [rows]="r.insurance.statuses" [columns]="statusCols" caption="Approval statuses" />
                 </section>
                 <section class="card">
-                  <h2>2.2 Insurance rejection by clinic</h2>
-                  <p class="muted">Clinics with at least one DisApproved, by rejection rate. The count is beside each bar.</p>
-                  <v-hbars [rows]="groupBars(r.insurance.clinicChart)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
+                  <h2>B3 · Insurance rejection by clinic</h2>
+                  <p class="muted">Clinics with at least one DisApproved, by rejection rate.</p>
+                  <v-hbars [rows]="groupBars(r.insurance.byClinic)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
                 </section>
                 <section class="card">
-                  <h2>2.3 Insurance rejection by doctor</h2>
-                  <p class="muted">Surgeons on the roster with at least one DisApproved (top 16 by rate).</p>
-                  <v-hbars [rows]="groupBars(r.insurance.doctorChart)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
+                  <h2>Insurance rejection by doctor</h2>
+                  <p class="muted">Surgeons on the hospital's roster with at least one DisApproved.</p>
+                  <v-hbars [rows]="groupBars(r.insurance.byDoctor)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
                 </section>
                 <section class="card">
-                  <h2>Top 10 doctors — OPD admission requests</h2>
-                  <v-table [rows]="r.opd.topDoctors" [columns]="doctorCols" caption="Top 10 doctors" />
+                  <h2>B2 · Doctors by OPD admission requests</h2>
+                  <v-table [rows]="r.opd.doctors" [columns]="doctorCols" caption="Doctors by requests" />
                 </section>
                 <section class="card">
-                  <h2>Bottom 10 doctors — OPD admission requests</h2>
-                  <v-table [rows]="r.opd.bottomDoctors" [columns]="doctorCols" caption="Bottom 10 doctors" />
+                  <h2>OPD requests with an OR reservation, by clinic</h2>
+                  <v-table [rows]="r.opd.clinics" [columns]="requestCols('Reserved')" caption="OPD by clinic"
+                    [total]="{ clinic: 'All OPD requests', requests: r.opd.requests, reached: r.opd.reserved, rate: r.opd.requests ? r.opd.reserved / r.opd.requests : null }" />
                 </section>
               </div>
-              <section class="card" style="margin-top:14px">
-                <h2>OPD requests and OR conversion by clinic</h2>
-                <v-table [rows]="r.opd.clinics" [columns]="clinicCols" caption="OPD by clinic" [total]="{ clinic: 'All OPD requests', requests: r.opd.requests, orDone: r.opd.orDone, rate: r.opd.requests ? r.opd.orDone / r.opd.requests : null }" />
-              </section>
             }
             @case ('er') {
-              <div class="grid kpis"><v-kpi-card [kpi]="k(r, 'K8')" /></div>
+              <div class="grid kpis"><v-kpi-card [kpi]="k(r, 'A8')" [cmp]="c('A8')" /></div>
               <section class="card" style="margin-top:14px">
-                <h2>ER requests and OR conversion by clinic</h2>
-                <v-table [rows]="r.er.clinics" [columns]="clinicCols" caption="ER by clinic" [total]="{ clinic: 'All ER requests', requests: r.er.requests, orDone: r.er.orDone, rate: r.er.requests ? r.er.orDone / r.er.requests : null }" />
+                <h2>ER requests that reached surgery within 14 days, by clinic</h2>
+                <v-table [rows]="r.er.clinics" [columns]="requestCols('Reached surgery')" caption="ER by clinic"
+                  [total]="{ clinic: 'All ER requests', requests: r.er.requests, reached: r.er.reachedSurgery, rate: r.er.requests ? r.er.reachedSurgery / r.er.requests : null }" />
               </section>
             }
             @case ('booking') {
-              <div class="grid kpis"><v-kpi-card [kpi]="k(r, 'K6')" /> <v-kpi-card [kpi]="k(r, 'K7')" /></div>
+              <div class="grid kpis">
+                @for (code of ['A6', 'A7', 'D6']; track code) { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> }
+              </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
-                  <h2>6.1 Cancellation reasons</h2>
+                  <h2>B6 · Cancellation reasons</h2>
                   <v-table [rows]="r.booking.reasons" [columns]="reasonCols" caption="Cancellation reasons" [total]="{ reason: 'Total', count: sum(r.booking.reasons), share: sum(r.booking.reasons) ? 1 : null }" />
                 </section>
                 <section class="card">
-                  <h2>6.2 Cancellation breakdown — rescheduled vs not</h2>
+                  <h2>Cancellation breakdown — rescheduled vs not</h2>
                   @if (r.booking.rate !== null) {
                     <v-columns [rows]="breakdown(r)" [series]="rateSeries" [format]="pctFmt2" [tickFormat]="pctFmt2" />
                     <p class="faint">Cancellation rate {{ kt(r.booking.rate, '%') }} = not rescheduled {{ kt(r.booking.rateNotRescheduled, '%') }} + rescheduled {{ kt(r.booking.rateRescheduled, '%') }}.</p>
-                  } @else {
-                    <p class="faint">Enter the elective cases performed on the <a [routerLink]="['/weeks', r.week.id]">week's details</a> to see the cancellation rate.</p>
-                  }
+                  } @else { <p class="faint">No cases performed or cancellations this week.</p> }
                   <dl class="kv" style="margin-top:10px">
                     <dt>Same-day cancellations</dt><dd>{{ r.booking.cancellations }}</dd>
-                    <dt>Elective cases performed</dt><dd>{{ r.booking.electiveCasesPerformed ?? 'not entered' }}</dd>
+                    <dt>Cases performed</dt><dd>{{ r.booking.casesPerformed }} {{ r.booking.casesTyped ? '(typed on the week)' : '(from the admissions file)' }}</dd>
                     <dt>Rescheduled = Yes</dt><dd>{{ r.booking.rescheduled }}</dd>
+                    <dt>Patient no-show</dt><dd>{{ r.booking.noShows }}</dd>
                   </dl>
                 </section>
+              </div>
+            }
+            @case ('intraop') {
+              @if (!r.intraOp.sessionsSet) {
+                <p class="notice">OR utilisation (C13) needs the hospital's OR rooms and session hours.
+                  @if (auth.isAdmin()) { <a routerLink="/settings/hospitals">Set them in Settings → Hospitals</a>. } @else { Ask an administrator to set them. }</p>
+              }
+              <div class="grid kpis">
+                @for (x of group(r, 'C'); track x.code) { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
+              </div>
+              <div class="grid two" style="margin-top:14px">
+                <section class="card">
+                  <h2>By OR room</h2>
+                  <v-table [rows]="r.intraOp.rooms" [columns]="roomCols" caption="OR rooms" />
+                  <p class="faint">{{ r.intraOp.casesWithTimes }} of {{ r.intraOp.cases }} cases have room and operation times.
+                    @if (r.intraOp.staffedMinutes) { Staffed this week: {{ r.intraOp.staffedMinutes.toLocaleString() }} min. }</p>
+                </section>
+                <section class="card">
+                  <h2>By clinic</h2>
+                  <v-table [rows]="r.intraOp.clinics" [columns]="clinicCaseCols" caption="Cases by clinic" />
+                  <dl class="kv" style="margin-top:10px">
+                    <dt>Over the booked duration by &gt; 15%</dt><dd>{{ kt(r.intraOp.overrun, '%') }}</dd>
+                    <dt>Under the booked duration by &gt; 15%</dt><dd>{{ kt(r.intraOp.earlyFinish, '%') }}</dd>
+                  </dl>
+                </section>
+              </div>
+            }
+            @case ('supporting') {
+              <h2 class="sec">Supporting KPIs</h2>
+              <div class="grid kpis">
+                @for (x of group(r, 'D'); track x.code) { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
+              </div>
+              <h2 class="sec">Data quality</h2>
+              <div class="grid kpis">
+                @for (x of group(r, 'B'); track x.code) { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
               </div>
             }
             @case ('cancellations') {
@@ -136,19 +206,21 @@ const TITLES: Record<View, { title: string; purpose: string }> = {
             }
             @case ('rejections') {
               <section class="card">
-                <p class="muted">In report order. Each category comes from the
+                <p class="muted">In report order.
+                  @if (r.insurance.reasonsFromReport) { Categories come from the report's rejection reasons sheet where it lists the request; the others from the }
+                  @else { Each category comes from the }
                   @if (auth.isAdmin()) { <a routerLink="/settings/rules">rejection reason mapping</a> } @else { rejection reason mapping }
-                  in Settings: the first rule whose phrase the Last Remark contains. To change a category, change the mapping.
-                  {{ r.insurance.rejections - r.insurance.uncategorised }} of {{ r.insurance.rejections }} categorised.</p>
+                  in Settings: the first rule whose phrase the Last Remark contains. No match = Unclassified.
+                  {{ categorised(r) }} of {{ r.insurance.rejections }} categorised.</p>
                 <div class="scroll">
                   <table class="rej">
                     <thead><tr><th>#</th><th>Approval no</th><th>Date</th><th>Clinic</th><th>Doctor</th><th>Insurance company</th><th>Rejection reason (Last Remark)</th><th>Category</th></tr></thead>
                     <tbody>
                       @for (x of r.insurance.rejectionList; track x.approvalNo) {
-                        <tr [class.todo]="!x.category">
+                        <tr [class.todo]="x.category === 'Unclassified'">
                           <td class="num">{{ x.no }}</td><td>{{ x.approvalNo }}</td><td>{{ dmy(x.approvalDate) }}</td><td>{{ x.clinic }}</td><td>{{ x.doctor }}</td>
                           <td>{{ x.company }}</td><td class="remark">{{ x.remark }}</td>
-                          <td class="cat">@if (x.category) { {{ x.category }} } @else { <span class="none">No rule matches</span> }</td>
+                          <td class="cat">{{ x.category }}@if (x.rule) { <span class="from">{{ x.rule === 'report' ? 'from the report' : 'rule: ' + x.rule }}</span> }</td>
                         </tr>
                       } @empty { <tr><td colspan="8" class="faint">No rejections this week.</td></tr> }
                     </tbody>
@@ -159,12 +231,12 @@ const TITLES: Record<View, { title: string; purpose: string }> = {
             @case ('above') {
               <div class="grid two">
                 <section class="card">
-                  <h2>Request → anaesthesia clearance above target ({{ kt(k(r, 'K3').target, 'days') }})</h2>
+                  <h2>Request → anaesthesia clearance above target ({{ kt(r.opd.clearTarget, 'days') }})</h2>
                   <p class="muted">{{ r.opd.requestToClearAbove.length }} OPD case(s), worst first.</p>
                   <v-table [rows]="r.opd.requestToClearAbove" [columns]="leadCols" caption="Above target, request to clearance" />
                 </section>
                 <section class="card">
-                  <h2>Clearance → OR reservation above target ({{ kt(k(r, 'K4').target, 'days') }})</h2>
+                  <h2>Clearance → OR reservation above target ({{ kt(r.opd.reservationTarget, 'days') }})</h2>
                   <p class="muted">{{ r.opd.clearToReservationAbove.length }} OPD case(s), worst first.</p>
                   <v-table [rows]="r.opd.clearToReservationAbove" [columns]="leadCols" caption="Above target, clearance to reservation" />
                 </section>
@@ -173,7 +245,7 @@ const TITLES: Record<View, { title: string; purpose: string }> = {
             @case ('checks') {
               <section class="card">
                 <v-table [rows]="r.checks" [columns]="checkCols" caption="Data checks" [pageSize]="50" />
-                <p class="faint">To fix a check, open the <a [routerLink]="['/weeks', r.week.id]">week's details</a>: replace a file or enter the elective cases.</p>
+                <p class="faint">To fix a check, open the <a [routerLink]="['/weeks', r.week.id]">week's details</a>: replace a file or enter what the files lack.</p>
               </section>
             }
           }
@@ -183,29 +255,47 @@ const TITLES: Record<View, { title: string; purpose: string }> = {
   `,
   styles: `
     .sec { font-size: 16px; margin: 18px 0 12px; }
-    .sec:first-child { margin-top: 0; }
-    .grid.kpis { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+    .sec:first-of-type { margin-top: 0; }
+    .grid.kpis { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-auto-rows: 1fr; align-items: stretch; }
     .empty { display: grid; gap: 10px; justify-items: start; }
     .scroll { overflow-x: auto; }
+    .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
+    table.cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.cmp th, table.cmp td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    table.cmp thead th { color: var(--text-3); font-weight: 600; font-size: 12px; }
+    table.cmp tr.grp th { padding-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); }
+    table.cmp td:first-child { white-space: normal; min-width: 240px; }
+    table.cmp .n { text-align: right; font-variant-numeric: tabular-nums; }
+    table.cmp .strong { font-weight: 700; }
+    table.cmp .better { color: var(--good); font-weight: 600; } table.cmp .worse { color: var(--bad); font-weight: 600; } table.cmp .same { color: var(--text-3); }
+    .st { font-size: 12px; font-weight: 600; } .st.on { color: var(--good); } .st.off { color: var(--bad); } .st.none, .st.nodata { color: var(--text-3); }
     table.rej { width: 100%; border-collapse: collapse; font-size: 13px; }
     table.rej th, table.rej td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
     table.rej th { color: var(--text-3); font-weight: 600; font-size: 12px; }
     table.rej tr.todo td { background: var(--warn-soft); }
     table.rej .remark { min-width: 260px; max-width: 420px; }
-    table.rej .cat { min-width: 180px; }
-    table.rej .none { font-size: 12px; font-weight: 600; color: var(--warn, #b45309); }
+    table.rej .cat { min-width: 140px; font-weight: 600; }
+    table.rej .from { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-3); }
   `,
 })
 export class Dashboard {
   store = inject(WeekStore);
+  hospitals = inject(HospitalStore);
   auth = inject(Auth);
+  API = API;
   view = input<View>('overview');
+  groups = ['A', 'C', 'D', 'B'];
   t = computed(() => TITLES[this.view()]);
+  pageTitle = computed(() => { const h = this.hospitals.current()?.name; return h ? `${h} · ${this.t().title}` : this.t().title; });
   purpose = computed(() => {
     const r = this.store.result.value();
     return r ? `${r.week.title} · ${weekLabel(r.week)}. ${this.t().purpose}` : this.t().purpose;
   });
-  dmy = dmy; kt = kpiText;
+  private cmpMap = computed(() => new Map((this.store.comparison.value()?.kpis ?? []).map(x => [x.code, x])));
+  c = (code: string): KpiCompare | null => this.cmpMap().get(code) ?? null;
+  dmy = dmy; kt = kpiText; ct = changeText; arrow = dirArrow; label = weekLabel;
+  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  statusWord = (k: KpiValue) => k.status === 'on' ? 'On target' : k.status === 'off' ? 'Off target' : k.status === 'nodata' ? 'No data' : k.better === 'none' ? 'Monitored' : 'No target';
   pctFmt = (v: number): string => `${formatDec(String(v), 0)}%`;
   pctFmt2 = (v: number): string => `${formatDec(String(v), 1)}%`;
   rateSeries: ChartSeries[] = [{ name: 'Rate', color: 'var(--chart-1)' }];
@@ -215,11 +305,20 @@ export class Dashboard {
     { key: 'share', label: 'Share', type: 'pct', value: r => r.share === null ? null : r.share * 100 }];
   statusCols: Col<StatusCount>[] = [{ key: 'status', label: 'Status' }, { key: 'count', label: 'Count', type: 'num', dp: 0 },
     { key: 'share', label: 'Share', type: 'pct', value: r => r.share === null ? null : r.share * 100 }];
-  doctorCols: Col<DoctorCount>[] = [{ key: 'rank', label: 'Rank', type: 'num', dp: 0 }, { key: 'doctor', label: 'Doctor' }, { key: 'requests', label: 'OPD admission requests', type: 'num', dp: 0 }];
-  clinicCols: Col<ClinicConversion>[] = [{ key: 'clinic', label: 'Clinic' }, { key: 'requests', label: 'Requests (latest per patient)', type: 'num', dp: 0 },
-    { key: 'orDone', label: 'OR done', type: 'num', dp: 0 }, { key: 'rate', label: 'Conversion', type: 'pct', value: r => r.rate === null ? null : r.rate * 100 }];
+  doctorCols: Col<DoctorCount>[] = [{ key: 'rank', label: 'Rank', type: 'num', dp: 0 }, { key: 'doctor', label: 'Doctor', sub: r => r.clinic },
+    { key: 'requests', label: 'OPD admission requests', type: 'num', dp: 0 }];
+  conversionCols: Col<ClinicConversion>[] = [{ key: 'clinic', label: 'Clinic' }, { key: 'surgeries', label: 'Surgeries', type: 'num', dp: 0 },
+    { key: 'consultations', label: 'OPD consultations', type: 'num', dp: 0 }, { key: 'rate', label: 'Conversion', type: 'pct', value: pctCol }];
+  requestCols = (reached: string): Col<ClinicRequests>[] => [{ key: 'clinic', label: 'Clinic' }, { key: 'requests', label: 'Requests', type: 'num', dp: 0 },
+    { key: 'reached', label: reached, type: 'num', dp: 0 }, { key: 'rate', label: 'Rate', type: 'pct', value: pctCol }];
+  roomCols: Col<Room>[] = [{ key: 'room', label: 'Room' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
+    { key: 'roomMinutes', label: 'Room minutes', type: 'num', dp: 0 }, { key: 'utilisation', label: 'Utilisation', type: 'pct', value: r => r.utilisation === null ? null : r.utilisation * 100 },
+    { key: 'firstOnTime', label: 'First cases on time', value: r => `${r.firstOnTime} of ${r.firstCases}` },
+    { key: 'meanTurnover', label: 'Mean turnover (min)', type: 'num', dp: 0 }];
+  clinicCaseCols: Col<ClinicCases>[] = [{ key: 'clinic', label: 'Clinic' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
+    { key: 'meanRoomMinutes', label: 'Mean room time (min)', type: 'num', dp: 0 }, { key: 'meanOperationMinutes', label: 'Mean operation (min)', type: 'num', dp: 0 }];
   leadCols: Col<LeadCase>[] = [{ key: 'rank', label: '#', type: 'num', dp: 0 }, { key: 'patientId', label: 'Patient ID' }, { key: 'doctor', label: 'Doctor', sub: r => r.clinic },
-    { key: 'days', label: 'Days', type: 'num', dp: 2 }];
+    { key: 'requestNo', label: 'Request no' }, { key: 'days', label: 'Days', type: 'num', dp: 2 }];
   caseCols: Col<CancellationCase>[] = [{ key: 'date', label: 'Date', value: r => r.date ? (r.date.length === 10 ? dmy(r.date) : r.date) : '—' },
     { key: 'patientId', label: 'Patient ID', sub: r => r.patientName }, { key: 'surgeon', label: 'Surgeon' }, { key: 'procedure', label: 'Procedure' },
     { key: 'reason', label: 'Reason', sub: r => r.specifyReason }, { key: 'rescheduled', label: 'Rescheduled' },
@@ -228,9 +327,12 @@ export class Dashboard {
     { key: 'status', label: 'Status', type: 'chip', chip: r => chipKind(r.status) }];
 
   k(r: KpiWeekResult, code: string): KpiValue { return r.kpis.find(x => x.code === code)!; }
+  group(r: KpiWeekResult, g: string): KpiValue[] { return r.kpis.filter(x => x.group === g); }
   sum(rows: { count: number }[]): number { return rows.reduce((a, x) => a + x.count, 0); }
+  categorised(r: KpiWeekResult): number { return r.insurance.rejectionList.filter(x => x.category !== 'Unclassified').length; }
+  hasOpdEntries(r: KpiWeekResult): boolean { return Object.keys(r.entries.opdConsultations ?? {}).length > 0; }
   conversionBars(r: KpiWeekResult): BarRow[] {
-    return r.opd.conversionChart.map(c => ({ key: c.clinic, label: c.clinic, values: [(c.rate ?? 0) * 100], note: `${c.orDone} of ${c.requests}` }));
+    return r.opd.conversion.filter(c => c.rate !== null).map(c => ({ key: c.clinic, label: c.clinic, values: [(c.rate ?? 0) * 100], note: `${c.surgeries} of ${c.consultations}` }));
   }
   groupBars(g: ApprovalGroup[]): BarRow[] {
     return g.map(x => ({ key: x.name, label: x.name, values: [(x.rate ?? 0) * 100], note: `${x.disApproved} DisApproved` }));
@@ -244,21 +346,26 @@ export class Dashboard {
   }
 }
 
-/** Every week, oldest first: the weekly value against the baseline and the target. */
+/** Every week of the hospital, oldest first: the weekly value against the baseline and the target. */
 @Component({
   selector: 'v-trends',
   imports: [...CHARTS, ...UI],
   template: `
-    <v-page title="Trends" purpose="Every week, oldest first: the weekly value against the baseline and the target. Click a point to open that week.">
+    <v-page [title]="(hospitals.current()?.name ?? '') + ' · Trends'" purpose="Every week of the hospital, oldest first: the weekly value against the baseline and the target. Click a point to open that week.">
+      <ng-container actions>
+        <div class="seg" role="group" aria-label="KPI group">
+          @for (g of groups; track g) { <button type="button" [class.on]="group() === g" (click)="group.set(g)">{{ groupName(g) }}</button> }
+        </div>
+      </ng-container>
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         @if (res.value(); as t) {
           @if (!t.weeks.length) { <p class="faint">No week yet.</p> }
           @else {
             <div class="grid two">
-              @for (k of t.kpis; track k.code) {
+              @for (k of shown(t); track k.code) {
                 <section class="card">
-                  <h2>{{ k.code.replace('K', '') }}. {{ k.name }}</h2>
-                  <p class="muted">Baseline {{ kt(k.baseline, k.unit) }} · target {{ kt(k.target, k.unit) }} · {{ k.better }} is better</p>
+                  <h2>{{ k.code }} · {{ k.name }}</h2>
+                  <p class="muted">Baseline {{ kt(k.baseline, k.unit) }} · target {{ kt(k.target, k.unit) }} · {{ better(k.better) }}</p>
                   <v-line [rows]="rows(t, k)" [series]="series(k)" [format]="fmt(k)" [tickFormat]="fmt(k)" />
                 </section>
               }
@@ -268,12 +375,23 @@ export class Dashboard {
       </v-state>
     </v-page>
   `,
+  styles: `
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
+    .seg button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 13px; color: var(--text-2); }
+    .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  `,
 })
 export class TrendsPage {
-  kt = kpiText;
-  res = apiResource<Trends>(() => 'kpi/trends');
+  hospitals = inject(HospitalStore);
+  kt = kpiText; better = betterText;
+  groups = ['A', 'C', 'D', 'B'];
+  group = signal('A');
+  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  res = apiResource<Trends>(() => this.hospitals.slug() ? 'kpi/trends' : null, () => ({ hospital: this.hospitals.slug() }));
+  shown = (t: Trends) => t.kpis.filter(k => k.group === this.group());
   series(k: TrendSeries): ChartSeries[] {
-    const s: ChartSeries[] = [{ name: 'This week', color: 'var(--chart-1)' }];
+    const s: ChartSeries[] = [{ name: 'Week', color: 'var(--chart-1)' }];
     if (k.baseline !== null) s.push({ name: 'Baseline', color: 'var(--text-3)' });
     if (k.target !== null) s.push({ name: 'Target', color: 'var(--chart-4)' });
     return s;
@@ -281,11 +399,139 @@ export class TrendsPage {
   rows(t: Trends, k: TrendSeries): BarRow[] {
     const m = k.unit === '%' ? 100 : 1;
     return t.weeks.map(w => {
-      const values: (number | null)[] = [w.values[k.code] === null || w.values[k.code] === undefined ? null : w.values[k.code]! * m];
+      const v = w.values[k.code];
+      const values: (number | null)[] = [v === null || v === undefined ? null : v * m];
       if (k.baseline !== null) values.push(k.baseline * m);
       if (k.target !== null) values.push(k.target * m);
       return { key: w.id, label: w.title, values, link: '/dashboards/overview', params: { week: w.id } };
     });
   }
-  fmt(k: TrendSeries): (v: number) => string { return k.unit === '%' ? (v: number) => `${formatDec(String(v), 1)}%` : (v: number) => formatDec(String(v), 2); }
+  fmt(k: TrendSeries): (v: number) => string {
+    return k.unit === '%' ? (v: number) => `${formatDec(String(v), 1)}%` : k.unit === 'days' ? (v: number) => formatDec(String(v), 2) : (v: number) => formatDec(String(v), 0);
+  }
+}
+
+/** The three hospitals side by side for one reporting week, with the group total. */
+@Component({
+  selector: 'v-group',
+  imports: [FormsModule, RouterLink, Download, KpiInfo, ...UI],
+  template: `
+    <v-page title="Group overview" purpose="Every hospital's KPIs for the same reporting week, with the change against its previous week and the group total. Same definitions and rules for every hospital.">
+      <ng-container actions>
+        @if (res.value(); as g) {
+          @if (g.weekStarts.length) {
+            <label class="pick"><span class="sr-only">Week</span>
+              <select [ngModel]="g.weekStart" (ngModelChange)="week.set($event)" aria-label="Reporting week">
+                @for (w of g.weekStarts; track w) { <option [value]="w">{{ weekText(w) }}</option> }
+              </select>
+            </label>
+            <v-download [url]="exportUrl(g)" label="Download Excel" preparing="Preparing…" fallbackName="OR Performance - Group.xlsx" />
+          }
+        }
+      </ng-container>
+      <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
+        @if (res.value(); as g) {
+          @if (!g.weekStarts.length) { <section class="card"><p class="faint">No week yet in any hospital.</p></section> }
+          @else {
+            <div class="hosp">
+              @for (h of g.hospitals; track h.slug) {
+                <div class="card h">
+                  <strong>{{ h.name }}</strong>
+                  @if (h.weekId) {
+                    <a routerLink="/dashboards/overview" [queryParams]="{ hospital: h.slug, week: h.weekId }">{{ h.weekTitle }}</a>
+                    <span [class]="'st ' + (h.status === 'READY' ? 'on' : 'off')">{{ h.status === 'READY' ? 'Data ready' : 'Data checks to look at' }}</span>
+                  } @else { <span class="faint">No week uploaded for these dates.</span> }
+                </div>
+              }
+            </div>
+            <section class="card">
+              <div class="scroll">
+                <table class="grid-t">
+                  <thead>
+                    <tr>
+                      <th rowspan="2">KPI</th><th rowspan="2" class="n">Target</th>
+                      @for (h of g.hospitals; track h.slug) { <th class="n hcol">{{ h.name }}</th> }
+                      <th class="n hcol total">Group</th><th rowspan="2">Best</th><th rowspan="2">Worst</th>
+                    </tr>
+                    <tr>
+                      @for (h of g.hospitals; track h.slug) { <th class="n sub">this week · vs prev.</th> }
+                      <th class="n sub total">this week · vs prev.</th>
+                    </tr>
+                  </thead>
+                  @for (grp of groups; track grp) {
+                    <tbody>
+                      <tr class="grp"><th [attr.colspan]="g.hospitals.length + 5">{{ groupName(grp) }}</th></tr>
+                      @for (k of rowsOf(g, grp); track k.code) {
+                        <tr>
+                          <td><span class="code">{{ k.code }}</span> {{ k.name }} <v-kpi-info [kpi]="k" /></td>
+                          <td class="n faint">{{ kt(k.target, k.unit) }}</td>
+                          @for (h of g.hospitals; track h.slug) {
+                            <td class="n cell">
+                              @if (k.hospitals[h.slug]; as x) {
+                                <span [class]="'v ' + x.status">{{ kt(x.value, k.unit) }}</span>
+                                <span [class]="'d ' + (x.direction ?? '')">{{ arrow(x.direction, x.change) }} {{ ct(x.change, k.unit) }}</span>
+                              } @else { <span class="faint">—</span> }
+                            </td>
+                          }
+                          <td class="n cell total">
+                            <span class="v strong">{{ kt(k.total.value, k.unit) }}</span>
+                            <span [class]="'d ' + (k.total.direction ?? '')">{{ arrow(k.total.direction, k.total.change) }} {{ ct(k.total.change, k.unit) }}</span>
+                          </td>
+                          <td class="bw good">{{ hName(g, k.best) }}</td>
+                          <td class="bw bad">{{ hName(g, k.worst) }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  }
+                </table>
+              </div>
+              <p class="faint note">Value colour: green on target, red off target (each hospital's own target). Change colour: green better, red worse than the hospital's previous week; rates change in percentage points.
+                Group = the three hospitals together: rates are Σ numerators ÷ Σ denominators, means and medians over every case, counts added up.</p>
+            </section>
+          }
+        }
+      </v-state>
+    </v-page>
+  `,
+  styles: `
+    .pick select { border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .hosp { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .h { display: grid; gap: 4px; padding: 14px 16px; }
+    .h strong { font-size: 15px; }
+    .scroll { overflow-x: auto; }
+    .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
+    table.grid-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.grid-t th, table.grid-t td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    table.grid-t thead th { color: var(--text-3); font-weight: 600; font-size: 12px; white-space: nowrap; }
+    table.grid-t thead th.hcol { color: var(--text); font-size: 13px; border-bottom: none; }
+    table.grid-t thead th.sub { font-weight: 400; font-size: 11px; }
+    table.grid-t tr.grp th { padding-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); }
+    table.grid-t td:first-child { min-width: 240px; }
+    .n { text-align: right; font-variant-numeric: tabular-nums; }
+    .cell { white-space: nowrap; }
+    .cell .v, .cell .d { display: block; }
+    .cell .v { font-weight: 600; }
+    .cell .v.on { color: var(--good); } .cell .v.off { color: var(--bad); }
+    .cell .d { font-size: 11.5px; color: var(--text-3); }
+    .cell .d.better { color: var(--good); } .cell .d.worse { color: var(--bad); }
+    .total { background: var(--surface-2); }
+    .strong { font-weight: 700; }
+    .bw { font-size: 12px; white-space: nowrap; } .bw.good { color: var(--good); } .bw.bad { color: var(--bad); }
+    .st { font-size: 12px; font-weight: 600; } .st.on { color: var(--good); } .st.off { color: var(--warn, #b45309); }
+    .note { margin: 10px 0 0; }
+  `,
+})
+export class GroupPage {
+  API = API;
+  week = signal<string | null>(null);
+  res = apiResource<GroupOverview>(() => 'kpi/group', () => ({ weekStart: this.week() }));
+  groups = ['A', 'C', 'D', 'B'];
+  kt = kpiText; ct = changeText; arrow = dirArrow;
+  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  weekText = (w: string) => { const d = new Date(w + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 6); return weekLabel({ weekStart: w, weekEnd: d.toISOString().slice(0, 10) }); };
+  rowsOf = (g: GroupOverview, grp: string): GroupRow[] => g.kpis.filter(k => k.group === grp);
+  hName = (g: GroupOverview, slug: string | null) => slug ? g.hospitals.find(h => h.slug === slug)?.name ?? '' : '—';
+  exportUrl = (g: GroupOverview) => `${API}/kpi/group/export` + (g.weekStart ? `?weekStart=${g.weekStart}` : '');
+  cell = (x: GroupCell | undefined) => x;
 }

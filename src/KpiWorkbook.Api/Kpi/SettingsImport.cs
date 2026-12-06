@@ -44,7 +44,7 @@ public static class SettingsImport
         }
         var targets = kpiRef is null ? [] : Targets(kpiRef);
         if (kpiRef is null) notes.Add("No KPI Ref tab: baselines and targets are left as they are.");
-        var missing = KpiCatalog.All.Where(d => targets.All(t => t.Code != d.Code)).Select(d => d.Code.Replace("K", "KPI ")).ToList();
+        var missing = KpiCatalog.All.Where(d => WdsCodes.Contains(d.Code) && targets.All(t => t.Code != d.Code)).Select(d => d.Code).ToList();
         if (kpiRef is not null && missing.Count > 0) notes.Add($"KPI Ref has no row for {string.Join(", ", missing)}: kept as they are.");
 
         var rejections = Sheet(sheets, "Rejection Reasons");
@@ -101,13 +101,25 @@ public static class SettingsImport
         return list.Count > 0 ? list : null;
     }
 
+    /// <summary>The KPIs the WDS workbook's KPI Ref tab holds (its KPI 1–8 are the specification's A1–A8).</summary>
+    private static readonly string[] WdsCodes = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"];
+
+    /// <summary>The workbook's rejection categories, by the specification's names.</summary>
+    private static string SpecCategory(string c) => c.Trim() switch
+    {
+        var x when x.Equals("Need Medical Justification", StringComparison.OrdinalIgnoreCase) => "Medical",
+        var x when x.Equals("Wrong Code", StringComparison.OrdinalIgnoreCase) => "Technical",
+        var x when x.Equals("Others", StringComparison.OrdinalIgnoreCase) => "Unclassified",
+        var x => x,
+    };
+
     /// <summary>KPI Ref: three process blocks, each with rows numbered 1, 2, … under a header row (# · KPI · … · Baseline · … · Target).</summary>
     private static List<KpiTargetDto> Targets(KpiSheet s)
     {
         var codes = new Dictionary<(string Block, int No), string>
         {
-            [("OPD", 1)] = "K1", [("OPD", 2)] = "K2", [("OPD", 3)] = "K3", [("OPD", 4)] = "K4", [("OPD", 5)] = "K5",
-            [("DISCHARGE", 1)] = "K6", [("DISCHARGE", 2)] = "K7", [("ER", 1)] = "K8",
+            [("OPD", 1)] = "A1", [("OPD", 2)] = "A2", [("OPD", 3)] = "A3", [("OPD", 4)] = "A4", [("OPD", 5)] = "A5",
+            [("DISCHARGE", 1)] = "A6", [("DISCHARGE", 2)] = "A7", [("ER", 1)] = "A8",
         };
         var found = new Dictionary<string, (double? Baseline, double? Target)>();
         string? block = null;
@@ -134,7 +146,7 @@ public static class SettingsImport
             if (!found.ContainsKey(code)) found[code] = (Number(row, baseCol), targetCol > 0 ? Number(row, targetCol) : null);
         }
         return KpiCatalog.All.Where(d => found.ContainsKey(d.Code))
-            .Select(d => new KpiTargetDto(d.Code, d.Name, d.Unit, d.Better, found[d.Code].Baseline, found[d.Code].Target)).ToList();
+            .Select(d => new KpiTargetDto(d.Code, d.Group, d.Name, d.Unit, d.Better, found[d.Code].Baseline, found[d.Code].Target)).ToList();
     }
 
     private static double? Number(object?[] row, int col) =>
@@ -161,7 +173,7 @@ public static class SettingsImport
         for (var r = row + 1; r < s.Rows.Count; r++)
         {
             var remark = At(s.Rows[r], remarkCol);
-            var cat = At(s.Rows[r], catCol);
+            var cat = At(s.Rows[r], catCol) is { } c ? SpecCategory(c) : null;
             if (remark is null || cat is null) continue;
             categorised++;
             var mapped = KpiCalculator.MatchRule(remark, rules)?.Category;

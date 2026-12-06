@@ -41,6 +41,7 @@ public sealed class ReferenceWeekTests(ITestOutputHelper output)
         await conn.OpenAsync();
         await using var db = new KpiDbContext(new DbContextOptionsBuilder<KpiDbContext>().UseSqlite(conn).Options);
         await db.Database.EnsureCreatedAsync();
+        await SchemaUpgrade.RunAsync(db);
         var data = Directory.CreateTempSubdirectory("kpi-test");
         try
         {
@@ -48,32 +49,60 @@ public sealed class ReferenceWeekTests(ITestOutputHelper output)
             await service.SeedAsync(default);
             var uploads = new[] { (KpiService.Admissions, adm), (KpiService.Approvals, appr), (KpiService.Cancellations, canc) }
                 .Select(x => new KpiUpload(x.Item1, Path.GetFileName(x.Item2), System.IO.File.OpenRead(x.Item2))).ToList();
-            var r = await service.CreateAsync("test", "Week 22-28 Nov", null, 223, uploads, default);
+            var r = await service.CreateAsync("test", "al-suwaidi", "Week 22-28 Nov", null, 223, uploads, default);
             foreach (var u in uploads) await u.Content.DisposeAsync();
 
             Assert.Equal("2026-11-22", r.Week.WeekStart);
             Assert.Equal((1188, 10038, 9), (r.Week.AdmissionRows, r.Week.ApprovalRows, r.Week.CancellationRows));
             var k = r.Kpis.ToDictionary(x => x.Code);
-            Assert.Equal((122, 435), (k["K1"].Numerator, k["K1"].Denominator));
-            Assert.Equal((55, 428), (k["K2"].Numerator, k["K2"].Denominator));
-            Assert.Equal(0.80, k["K3"].Value!.Value, 2);
-            Assert.Equal(2.11, k["K4"].Value!.Value, 2);
-            Assert.Equal(0.0388, k["K6"].Value!.Value, 4);
-            Assert.Equal(0.222, k["K7"].Value!.Value, 3);
-            Assert.Equal((17, 74), (k["K8"].Numerator, k["K8"].Denominator));
+            foreach (var x in r.Kpis) output.WriteLine($"{x.Code} {x.Value} {x.Numerator}/{x.Denominator} n={x.Basis} {x.Detail}");
+            foreach (var g in r.Insurance.RejectionList.GroupBy(x => x.Category)) output.WriteLine($"{g.Key}: {g.Count()}");
+            // ORT001 v1.0 rules. A6 and A7 are as validated against the WDS workbook; the others follow the
+            // specification's scope (one row per request, three approval types, duplicates removed), so they differ from it.
+            Assert.Equal((61, 530), (k["A2"].Numerator, k["A2"].Denominator));
+            Assert.Equal(1.31, k["A3"].Value!.Value, 2);
+            Assert.Equal(2.93, k["A4"].Value!.Value, 2);
+            Assert.Equal((93, 305), (k["A5"].Numerator, k["A5"].Denominator));
+            Assert.Equal(0.0388, k["A6"].Value!.Value, 4);
+            Assert.Equal(0.222, k["A7"].Value!.Value, 3);
+            Assert.Equal((9, 44), (k["A8"].Numerator, k["A8"].Denominator));
+            Assert.Equal(53, k["C1"].Value);
+            Assert.Equal(349, k["D1"].Value);
+            Assert.Equal((2, 232), (k["D6"].Numerator, k["D6"].Denominator));
+            Assert.Null(k["A1"].Value);   // needs the OPD consultations entered
+            Assert.Null(k["C13"].Value);  // needs the hospital's OR sessions
+            Assert.Null(k["C14"].Value);  // needs the anaesthesia duration entered
 
-            var cats = r.Insurance.RejectionList.GroupBy(x => x.Category ?? "").ToDictionary(g => g.Key, g => g.Count());
-            Assert.Equal(55, r.Insurance.RejectionList.Count);
-            Assert.Equal(24, cats["Need Medical Justification"]);
-            Assert.Equal(9, cats["Technical"]);
-            Assert.Equal(6, cats["Policy"]);
-            Assert.Equal(4, cats["Wrong Code"]);
-            Assert.Equal(3, cats["Others"]);
-            Assert.Equal(9, cats[""]);
+            var cats = r.Insurance.RejectionList.GroupBy(x => x.Category).ToDictionary(g => g.Key, g => g.Count());
+            Assert.Equal(61, r.Insurance.RejectionList.Count);
+            Assert.Equal((28, 13, 6, 14), (cats["Medical"], cats["Technical"], cats["Policy"], cats["Unclassified"]));
+
+            // What the files lack, entered on the week.
+            var opd = r.ClinicsA.ToDictionary(c => c, _ => 50);
+            r = await service.UpdateAsync("test", r.Week.Id, null, null, false, null, false, new KpiWeekEntries(opd, 95, 40), default);
+            k = r.Kpis.ToDictionary(x => x.Code);
+            Assert.Equal(50 * r.ClinicsA.Count, k["A1"].Denominator);
+            Assert.Equal(95, k["C14"].Value);
+            Assert.Equal(223, r.Booking.CasesPerformed); // the typed cases performed are kept
+
+            await service.SaveHospitalAsync("al-suwaidi", null, ["OR 1", "OR 2", "OR 3", "OR 4"], "07:00", "15:00", [0, 1, 2, 3, 4], default);
+            r = System.Text.Json.JsonSerializer.Deserialize<KpiWeekResult>(await service.ResultJsonAsync(r.Week.Id, default), KpiService.Json)!;
+            Assert.Equal(4 * 480 * 5, r.IntraOp.StaffedMinutes);
+            Assert.NotNull(r.Kpis.Single(x => x.Code == "C13").Value);
+
+            // Comparison (no previous week yet), the group and both workbooks.
+            var cmp = await service.ComparisonAsync(r.Week.Id, default);
+            Assert.Null(cmp.Previous);
+            var group = await service.GroupAsync(null, default);
+            Assert.Equal("2026-11-22", group.WeekStart);
+            Assert.Equal(3, group.Hospitals.Count);
+            Assert.Equal(k["A2"].Value, group.Kpis.Single(x => x.Code == "A2").Total.Value);
+            Assert.NotEmpty((await service.ExportAsync(r.Week.Id, default)).Content);
+            Assert.NotEmpty((await service.GroupExportAsync(null, default)).Content);
 
             // The stored result is what the dashboards read.
             Assert.Contains("\"kpis\"", await service.ResultJsonAsync(r.Week.Id, default));
-            Assert.Single(await service.ListAsync(default));
+            Assert.Single(await service.ListAsync("al-suwaidi", default));
         }
         finally { data.Delete(recursive: true); }
     }

@@ -63,9 +63,12 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<KpiDbContext>();
     await db.Database.EnsureCreatedAsync();
+    await SchemaUpgrade.RunAsync(db);
     var users = scope.ServiceProvider.GetRequiredService<UserService>();
     await users.SeedAsync(default);
-    await scope.ServiceProvider.GetRequiredService<KpiService>().SeedAsync(default);
+    var kpiService = scope.ServiceProvider.GetRequiredService<KpiService>();
+    await kpiService.SeedAsync(default);
+    await kpiService.RecalculateOutdatedAsync(default); // weeks calculated by an earlier version
     if (args.Contains("--reset-admin"))
     {
         var name = await users.ResetAdminAsync(default);

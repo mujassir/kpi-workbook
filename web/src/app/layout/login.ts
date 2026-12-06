@@ -19,7 +19,7 @@ const SHARED_STYLES = `
   imports: [FormsModule],
   template: `
     <form class="card box" (submit)="submit($event)">
-      <h1>ORT Dashboard</h1>
+      <h1>OR Performance Dashboard</h1>
       <p class="muted">Sign in to see the weekly KPIs.</p>
       <label>User name <input name="u" [(ngModel)]="userName" autocomplete="username" required /></label>
       <label>Password <input name="p" type="password" [(ngModel)]="password" autocomplete="current-password" required /></label>
@@ -61,7 +61,7 @@ export class Login {
   imports: [FormsModule],
   template: `
     <form class="card box" (submit)="submit($event)">
-      <h1>Set up ORT Dashboard</h1>
+      <h1>Set up OR Performance Dashboard</h1>
       <p class="muted">No password ships with the app. Choose one for each user below: at least {{ min() }} characters. Keep them somewhere safe.</p>
       @for (u of missing(); track u) {
         <fieldset>

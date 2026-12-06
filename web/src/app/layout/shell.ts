@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { Auth } from '../core/auth';
+import { HospitalStore } from '../core/hospital';
 import { Theme } from '../core/theme';
 import { WeekStore } from '../core/week';
 import { Icon } from '../shared/icon';
@@ -13,23 +14,29 @@ interface NavItem { path: string; label: string; icon: string; }
 interface NavGroup { label: string; items: NavItem[]; admin?: boolean; }
 
 const GROUPS: NavGroup[] = [
-  { label: 'Dashboards', items: [
+  { label: 'Group', items: [
+    { path: '/group', label: 'Group overview', icon: 'hospital' },
+  ] },
+  { label: 'Hospital dashboards', items: [
     { path: '/dashboards/overview', label: 'Overview', icon: 'dashboard' },
     { path: '/dashboards/opd', label: 'OPD to OR', icon: 'op-dashboard' },
-    { path: '/dashboards/er', label: 'ER to OR', icon: 'er-dashboard' },
+    { path: '/dashboards/er', label: 'ER to surgery', icon: 'er-dashboard' },
     { path: '/dashboards/booking', label: 'Booking', icon: 'calendar' },
+    { path: '/dashboards/intra-op', label: 'Intra-op', icon: 'periods' },
+    { path: '/dashboards/supporting', label: 'Supporting KPIs', icon: 'data-quality' },
     { path: '/dashboards/cancellations', label: 'Cancellations', icon: 'list' },
     { path: '/dashboards/rejections', label: 'Insurance rejections', icon: 'shield' },
     { path: '/dashboards/above-target', label: 'Above-target cases', icon: 'info' },
     { path: '/dashboards/trends', label: 'Trends', icon: 'profitability' },
   ] },
-  { label: 'Week data', items: [
-    { path: '/weeks', label: 'Weeks', icon: 'periods' },
-    { path: '/weeks/new', label: 'New week', icon: 'data-import' },
+  { label: 'Weekly data', items: [
+    { path: '/weeks', label: 'Week history', icon: 'periods' },
+    { path: '/weeks/new', label: 'Add week', icon: 'data-import' },
     { path: '/data-checks', label: 'Data checks', icon: 'data-quality' },
   ] },
   { label: 'Settings', admin: true, items: [
-    { path: '/settings/clinics', label: 'Clinics', icon: 'hospital' },
+    { path: '/settings/hospitals', label: 'Hospitals', icon: 'hospital' },
+    { path: '/settings/clinics', label: 'Clinics', icon: 'list' },
     { path: '/settings/targets', label: 'Baselines and targets', icon: 'star' },
     { path: '/settings/rules', label: 'Rejection mapping', icon: 'template' },
     { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
@@ -48,7 +55,7 @@ const GROUPS: NavGroup[] = [
       <nav class="side" aria-label="Menu">
         <a class="brand" routerLink="/dashboards/overview" [queryParams]="weekQuery()">
           <span class="mark" aria-hidden="true"><v-icon name="kpi-workbook" [size]="20" /></span>
-          <span class="word">ORT Dashboard<small>Weekly WDS KPIs</small></span>
+          <span class="word">OR Performance<small>Dashboard · weekly KPIs</small></span>
         </a>
         <div class="nav-scroll">
           @for (g of groups(); track g.label) {
@@ -73,6 +80,15 @@ const GROUPS: NavGroup[] = [
         <header class="ctx">
           <button class="icon-btn menu" type="button" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-label="Menu"><v-icon name="menu" /></button>
           <div class="scope">
+            @if (hospitalPicker()) {
+              @if (hospitals.list.value(); as hs) {
+                <div class="seg" role="group" aria-label="Hospital">
+                  @for (h of hs; track h.slug) {
+                    <button type="button" [class.on]="h.slug === hospitals.slug()" [attr.aria-pressed]="h.slug === hospitals.slug()" (click)="hospitals.choose(h.slug)">{{ h.name }}</button>
+                  }
+                </div>
+              }
+            }
             @if (weekPicker()) {
               @if (weeks.weeks.value(); as list) {
                 @if (list.length) {
@@ -83,7 +99,7 @@ const GROUPS: NavGroup[] = [
                     </select>
                   </label>
                   @if (selected(); as s) { <v-chip [value]="s.status || '—'" [kind]="chip(s.status)" /> }
-                } @else { <span class="faint">No week yet. <a routerLink="/weeks/new">Add the first week</a>.</span> }
+                } @else { <span class="faint">No week yet. <a routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add the first week</a>.</span> }
               }
             }
           </div>
@@ -125,6 +141,11 @@ const GROUPS: NavGroup[] = [
     .ctx { position: sticky; top: 0; z-index: 10; display: flex; gap: 12px; align-items: center; padding: 12px 28px; min-height: 38px;
            background: var(--surface); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); }
     .scope { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
+    .seg button { all: unset; cursor: pointer; padding: 6px 14px; font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .pick select { max-width: min(420px, 70vw); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
     main { padding: 24px 28px 48px; }
     .menu, .scrim { display: none; }
@@ -143,12 +164,14 @@ export class Shell {
   auth = inject(Auth);
   theme = inject(Theme);
   weeks = inject(WeekStore);
+  hospitals = inject(HospitalStore);
   private router = inject(Router);
   menuOpen = signal(false);
   label = weekLabel;
   chip = chipKind;
   private url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => (e as NavigationEnd).urlAfterRedirects)), { initialValue: this.router.url });
   groups = computed(() => GROUPS.filter(g => !g.admin || this.auth.isAdmin()));
+  hospitalPicker = computed(() => { const u = this.url(); return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?'); });
   weekPicker = computed(() => { const u = this.url(); return (u.startsWith('/dashboards') && !u.startsWith('/dashboards/trends')) || u.startsWith('/data-checks'); });
   selected = computed(() => this.weeks.weeks.value()?.find(w => w.id === this.weeks.selectedId()) ?? null);
   weekQuery = computed(() => { const id = this.weeks.chosenId(); return id ? { week: id } : {}; });

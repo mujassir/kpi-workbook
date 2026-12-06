@@ -1,5 +1,5 @@
 {
- "source": "WDS Rayyan weekly KPI workbook (ORT002), Settings and KPI Ref tabs, 22-28 Nov 2026",
+ "source": "Clinic lists A and B: ORT001 DDS KPI specification v1.0 (Rules & Lists). Baselines, targets, roster and rejection mapping: WDS weekly KPI workbook (ORT002), 22-28 Nov 2026",
  "clinics": [
   "OB-GYNE",
   "GENERAL SURGERY CLINIC",
@@ -20,44 +20,80 @@
   "Pediatric ENT",
   "Pediatric Orthopedics"
  ],
+ "clinicsA": [
+  "UROLOGY CLINIC",
+  "GENERAL SURGERY CLINIC",
+  "ENT CLINIC",
+  "Oncology",
+  "ORTHOPEDICS",
+  "OPHTHALMOLOGY",
+  "PLASTIC SURGERY CLINIC",
+  "NEURO SURGERY",
+  "Thoracic and Foregut Surgery",
+  "SPINAL SURGERY",
+  "VASCULAR",
+  "Maxilliofacial Surgery",
+  "BARIATRICS",
+  "Pediatric Urology",
+  "Paediatric Surgery clinic",
+  "Pediatric Surgery"
+ ],
+ "clinicsB": [
+  "95-Maxilliofacial Surgery",
+  "94-Thoracic Clinic",
+  "91-Pediatric Urology",
+  "8-UROLOGY CLINIC",
+  "7-ENT CLINIC",
+  "6-OPHTHALMOLOGY",
+  "4-GENERAL SURGERY CLINIC",
+  "3-OB-GYNE",
+  "35-VASCULAR",
+  "2-PEDIATRIC",
+  "27-SPINAL SURGERY",
+  "255-Oncology",
+  "18-NEURO SURGERY",
+  "16-PLASTIC SURGERY CLINIC",
+  "12-ORTHOPEDICS",
+  "126-Thoracic and Foregut Surgery"
+ ],
  "targets": [
   {
-   "code": "K1",
+   "code": "A1",
    "baseline": 0.5987659267569517,
    "target": 0.8
   },
   {
-   "code": "K2",
+   "code": "A2",
    "baseline": 0.18544764946601458,
    "target": 0.05
   },
   {
-   "code": "K3",
+   "code": "A3",
    "baseline": 1,
    "target": 1
   },
   {
-   "code": "K4",
+   "code": "A4",
    "baseline": 2.5416666666666665,
    "target": 2
   },
   {
-   "code": "K6",
+   "code": "A6",
    "baseline": 0.026642111724984652,
    "target": 0.02
   },
   {
-   "code": "K7",
+   "code": "A7",
    "baseline": 0.33640552995391704,
    "target": 0.95
   },
   {
-   "code": "K8",
+   "code": "A8",
    "baseline": 0.39553752535496955,
    "target": 0.25
   },
   {
-   "code": "K5",
+   "code": "A5",
    "baseline": null,
    "target": null
   }
@@ -1183,15 +1219,15 @@
  "rejectionRules": [
   {
    "phrase": "Need Justification",
-   "category": "Need Medical Justification"
+   "category": "Medical"
   },
   {
    "phrase": "No indication",
-   "category": "Need Medical Justification"
+   "category": "Medical"
   },
   {
    "phrase": "FU NEW BMR",
-   "category": "Need Medical Justification"
+   "category": "Medical"
   },
   {
    "phrase": "Cancel Duplicated Service",
@@ -1207,15 +1243,15 @@
   },
   {
    "phrase": "Change code",
-   "category": "Wrong Code"
+   "category": "Technical"
   },
   {
    "phrase": "Cancel As per patient request",
-   "category": "Others"
+   "category": "Unclassified"
   },
   {
    "phrase": "Cancel DAMA",
-   "category": "Others"
+   "category": "Unclassified"
   }
  ]
 }

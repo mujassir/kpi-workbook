@@ -7,6 +7,7 @@ import { API, Api } from '../core/api';
 import { Auth, toApiError } from '../core/auth';
 import { KpiWeekResult, KpiWeekSummary } from '../core/models';
 import { apiResource } from '../core/resource';
+import { HospitalStore } from '../core/hospital';
 import { WeekStore } from '../core/week';
 import { ACCEPT, KpiDrop, chipKind, dmy, fileSize, kpiText, weekLabel } from '../shared/kpi';
 import { Download } from '../shared/download';
@@ -19,11 +20,11 @@ import { Col, UI } from '../shared/ui';
   selector: 'v-weeks',
   imports: [RouterLink, ...UI],
   template: `
-    <v-page title="Weeks" purpose="Each week is one upload of the three files, kept under its title. Open a week to change it or replace a file.">
-      <ng-container actions><a class="btn primary" routerLink="/weeks/new">New week</a></ng-container>
+    <v-page [title]="(hospitals.current()?.name ?? '') + ' · Week history'" purpose="Each week is one upload of the three files for the hospital, kept under its title. Open a week to change it, enter what the files lack or replace a file.">
+      <ng-container actions><a class="btn primary" routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add week</a></ng-container>
       <section class="card">
         <v-state [loading]="store.weeks.isLoading() && !store.weeks.value()" [error]="store.weeks.error()">
-          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" caption="Weeks" empty="No week yet. Add the first one with New week." />
+          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" caption="Week history" [empty]="'No week yet for ' + (hospitals.current()?.name ?? 'this hospital') + '. Add the first one with Add week.'" />
         </v-state>
       </section>
     </v-page>
@@ -31,15 +32,16 @@ import { Col, UI } from '../shared/ui';
 })
 export class WeeksPage {
   store = inject(WeekStore);
+  hospitals = inject(HospitalStore);
   /** Always show the current list when the page opens. */
   constructor() { this.store.refresh(); }
   cols: Col<KpiWeekSummary>[] = [
     { key: 'title', label: 'Title', link: r => `/weeks/${r.id}`, sub: r => weekLabel(r), minWidth: '18rem' },
     { key: 'status', label: 'Status', type: 'chip', value: r => r.status || '—', chip: r => chipKind(r.status) },
-    { key: 'k1', label: 'OPD → OR', type: 'text', value: r => kpiText(r.kpis['K1'], '%') },
-    { key: 'k8', label: 'ER → OR', type: 'text', value: r => kpiText(r.kpis['K8'], '%') },
-    { key: 'k2', label: 'Insurance rejection', type: 'text', value: r => kpiText(r.kpis['K2'], '%') },
-    { key: 'k6', label: 'Same-day cancellation', type: 'text', value: r => kpiText(r.kpis['K6'], '%') },
+    { key: 'a5', label: 'OPD → OR', type: 'text', value: r => kpiText(r.kpis['A5'], '%') },
+    { key: 'a8', label: 'ER → surgery', type: 'text', value: r => kpiText(r.kpis['A8'], '%') },
+    { key: 'a2', label: 'Insurance rejection', type: 'text', value: r => kpiText(r.kpis['A2'], '%') },
+    { key: 'a6', label: 'Same-day cancellation', type: 'text', value: r => kpiText(r.kpis['A6'], '%') },
     { key: 'rows', label: 'Rows (adm. · approvals · canc.)', value: r => `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows}` },
     { key: 'updatedBy', label: 'Last change', value: r => `${dmy(r.updatedAt)} · ${r.updatedBy}` },
   ];
@@ -66,7 +68,7 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
   selector: 'v-new-week',
   imports: [FormsModule, RouterLink, Icon, Download, ...UI],
   template: `
-    <v-page title="New week" purpose="Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. When the KPIs are ready, download the Excel output or open the dashboards.">
+    <v-page title="Add week" purpose="Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. When the KPIs are ready, download the Excel output or open the dashboards.">
       @if (result(); as r) {
         <section class="card done" aria-live="polite">
           <div class="done-head">
@@ -77,29 +79,30 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
             </div>
           </div>
           <dl class="facts">
+            <div><dt>Hospital</dt><dd>{{ r.week.hospital.name }}</dd></div>
             <div><dt>Admission requests</dt><dd>{{ r.week.admissionRows.toLocaleString() }} rows</dd></div>
             <div><dt>Approval Desk</dt><dd>{{ r.week.approvalRows.toLocaleString() }} rows</dd></div>
             <div><dt>Cancellations</dt><dd>{{ r.week.cancellationFile ? r.week.cancellationRows.toLocaleString() + ' rows' : 'not uploaded' }}</dd></div>
-            <div><dt>Elective cases performed</dt><dd>{{ r.week.electiveCasesPerformed ?? 'not entered' }}</dd></div>
+            <div><dt>Cases performed</dt><dd>{{ r.booking.casesPerformed }} {{ r.booking.casesTyped ? '(typed)' : '(from the file)' }}</dd></div>
             <div><dt>Data checks</dt><dd [class.bad]="toCheck(r) > 0">{{ toCheck(r) ? toCheck(r) + ' to look at' : 'all OK' }}</dd></div>
           </dl>
           <ul class="kpis">
-            @for (k of r.kpis; track k.code) {
-              <li [class]="k.status"><span>{{ k.name }}</span><strong class="num">{{ kpiText(k.value, k.unit) }}</strong></li>
+            @for (k of headline(r); track k.code) {
+              <li [class]="k.status"><span>{{ k.code }} · {{ k.name }}</span><strong class="num">{{ kpiText(k.value, k.unit) }}</strong></li>
             }
           </ul>
           <div class="output">
             <div>
               <h3>Output</h3>
-              <p class="muted">The week's results as an Excel workbook: the output tabs of the WDS workbook, then the three input tabs.</p>
+              <p class="muted">The week's results as an Excel workbook: every KPI against the previous week, the dashboards and lists, then the three input tabs.</p>
             </div>
-            <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="ORT Dashboard.xlsx" />
+            <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="OR Performance Dashboard.xlsx" />
           </div>
           <div class="next">
-            <a class="btn" routerLink="/dashboards/overview" [queryParams]="{ week: r.week.id }">Open dashboards</a>
+            <a class="btn" routerLink="/dashboards/overview" [queryParams]="{ hospital: r.week.hospital.slug, week: r.week.id }">Open dashboards</a>
+            <a class="btn" [routerLink]="['/weeks', r.week.id]">Enter OPD consultations and anaesthesia</a>
             @if (toCheck(r)) { <a class="btn" routerLink="/data-checks" [queryParams]="{ week: r.week.id }">Data checks</a> }
-            <a class="btn" [routerLink]="['/weeks', r.week.id]">Week details</a>
-            <button class="btn" type="button" (click)="reset()">Import another week</button>
+              <button class="btn" type="button" (click)="reset()">Add another week</button>
           </div>
         </section>
       } @else {
@@ -149,11 +152,16 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
         }
 
         @if (existing(); as w) {
-          <p class="notice bad">The week {{ weekText() }} already exists as “{{ w.title }}”.
+          <p class="notice bad">{{ hospitals.current()?.name }} already has the week {{ weekText() }} as “{{ w.title }}”.
             <a class="open" [routerLink]="['/weeks', w.id]">Open {{ w.title }}</a> to replace its files, or delete it first.</p>
         }
 
         <form class="upload" (submit)="create($event)">
+          <label>Hospital
+            <select name="hospital" [ngModel]="hospitals.slug()" (ngModelChange)="setHospital($event)" [disabled]="busy()">
+              @for (h of hospitals.list.value() ?? []; track h.slug) { <option [value]="h.slug">{{ h.name }}</option> }
+            </select>
+            <span class="faint">The week is added to this hospital's dashboards.</span></label>
           <label class="wide">Title <input name="title" [(ngModel)]="title" maxlength="200" placeholder="e.g. Week 22-28 Nov" required [class.invalid]="!!sameTitle()" />
             @if (sameTitle(); as w) { <span class="clash">A week is already called “{{ w.title }}”. <a [routerLink]="['/weeks', w.id]">Open it</a> or choose another title.</span> }
             @else if (titleAuto()) { <span class="faint">Suggested from the request dates; change it if you like</span> }</label>
@@ -161,8 +169,8 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
             @if (sameWeek(); as w) { <span class="clash">{{ label(w) }} already exists as “{{ w.title }}”. <a [routerLink]="['/weeks', w.id]">Open it</a> to replace its files.</span> }
             @else if (found()?.weekStart && !weekStart) { <span class="faint">Blank = from the request dates: {{ weekText() }}</span> }
             @else { <span class="faint">Blank = from the admission request dates</span> }</label>
-          <label>Elective cases performed <input type="number" name="elective" min="0" [(ngModel)]="elective" />
-            <span class="faint">Planned operations actually done this week, from the OR census. Leave out emergencies and the cancelled cases. Blank = add it later; only the cancellation rate waits for it.</span></label>
+          <label>Cases performed (optional) <input type="number" name="elective" min="0" [(ngModel)]="elective" />
+            <span class="faint">Blank = counted from the admissions file (cases with a Procedure ID in the week). Type the OR census figure only to override it.</span></label>
           <div class="wide row">
             <button class="btn primary" type="submit" [disabled]="!canUpload()">{{ busy() ? 'Working…' : 'Upload and calculate' }}</button>
             @if (!busy() && !error()) { <span class="faint">{{ readyText() }}</span> }
@@ -274,6 +282,10 @@ export class NewWeekPage {
   private api = inject(Api);
   private router = inject(Router);
   private store = inject(WeekStore);
+  hospitals = inject(HospitalStore);
+  headline = (r: KpiWeekResult) => r.kpis.filter(k => k.group === 'A');
+  /** Another hospital: its weeks are the ones to compare against, and the dropped files are checked again. */
+  setHospital(slug: string): void { this.hospitals.choose(slug); setTimeout(() => this.inspect()); }
   /** Compare against the current list of weeks. */
   constructor() { this.store.refresh(); }
   ACCEPT = ACCEPT; KINDS = KINDS; size = fileSize; label = weekLabel;
@@ -371,6 +383,7 @@ export class NewWeekPage {
     if (!list.length) { this.found.set(null); this.reading.set(false); return; }
     const body = new FormData();
     list.forEach(d => body.append('files', d.file));
+    if (this.hospitals.slug()) body.append('hospital', this.hospitals.slug()!);
     this.reading.set(true);
     try {
       const r = await firstValueFrom(this.api.post<Inspect>('kpi/weeks/inspect', body));
@@ -395,6 +408,7 @@ export class NewWeekPage {
     this.error.set(null); this.errorWeek.set(null);
     if (!this.canUpload()) { this.error.set(this.readyText() === 'Ready.' ? 'Fix the items above first.' : this.readyText()); return; }
     const body = new FormData();
+    body.append('hospital', this.hospitals.slug() ?? '');
     body.append('title', this.titleV().trim());
     if (this.weekV()) body.append('weekStart', this.weekV());
     if (this.elective !== null && this.elective !== undefined && String(this.elective) !== '') body.append('electiveCasesPerformed', String(this.elective));
@@ -434,11 +448,11 @@ export class NewWeekPage {
   imports: [FormsModule, RouterLink, KpiDrop, Download, ...UI],
   template: `
     @if (week(); as r) {
-      <v-page [title]="r.week.title" [purpose]="label(r.week) + ' · Sunday–Saturday' + (r.week.weekStartFixed ? ' (set by hand)' : ' (from the request dates)')">
+      <v-page [title]="r.week.hospital.name + ' · ' + r.week.title" [purpose]="label(r.week) + ' · Sunday–Saturday' + (r.week.weekStartFixed ? ' (set by hand)' : ' (from the request dates)')">
         <ng-container actions>
           <v-chip [value]="r.week.status" [kind]="chip(r.week.status)" />
-          <a class="btn" routerLink="/dashboards/overview" [queryParams]="{ week: r.week.id }">Dashboards</a>
-          <a class="btn" routerLink="/data-checks" [queryParams]="{ week: r.week.id }">Data checks</a>
+          <a class="btn" routerLink="/dashboards/overview" [queryParams]="{ hospital: r.week.hospital.slug, week: r.week.id }">Dashboards</a>
+          <a class="btn" routerLink="/data-checks" [queryParams]="{ hospital: r.week.hospital.slug, week: r.week.id }">Data checks</a>
         </ng-container>
         @if (error()) { <p class="notice bad">{{ error() }}@if (errorWeek()) { <a class="open" [routerLink]="['/weeks', errorWeek()]">Open {{ weekTitle(errorWeek()!) }}</a> }</p> }
         @if (saved()) { <p class="notice">Saved. The KPIs were recalculated.</p> }
@@ -447,8 +461,8 @@ export class NewWeekPage {
             <h2>Week</h2>
             <form class="edit" (submit)="save($event)">
               <label>Title <input name="t" [(ngModel)]="eTitle" maxlength="200" /></label>
-              <label>Elective cases performed <input type="number" min="0" name="e" [(ngModel)]="eElective" />
-                <span class="faint">Planned operations actually done this week, from the OR census. Leave out emergencies and the cancelled cases. Needed for the same-day cancellation rate.</span></label>
+              <label>Cases performed (optional) <input type="number" min="0" name="e" [(ngModel)]="eElective" [placeholder]="'from the file: ' + r.intraOp.cases" />
+                <span class="faint">Blank = counted from the admissions file ({{ r.intraOp.cases }} this week). Type the OR census figure only to override it; it is the base of the same-day cancellation and no-show rates.</span></label>
               <label>Week start (Sunday) <input type="date" name="w" [(ngModel)]="eWeek" />
                 <span class="faint">Clear it to follow the admission request dates again.</span></label>
               <div class="row">
@@ -467,14 +481,40 @@ export class NewWeekPage {
             <p class="faint">Added {{ dmy(r.week.createdAt) }} by {{ r.week.createdBy }} · last change {{ dmy(r.week.updatedAt) }} by {{ r.week.updatedBy }}</p>
           </section>
         </div>
+        <section class="card entries">
+          <h2>Entered on the week</h2>
+          <p class="muted">What the three files do not hold. Enter it for this hospital's week; the KPIs are recalculated when you save.</p>
+          <form (submit)="saveEntries($event)">
+            <div class="ent-grid">
+              <fieldset>
+                <legend>OPD consultations per clinic <span class="faint">— for A1 surgical clinic conversion</span></legend>
+                <p class="faint">Consultations in the week from the OPD census, for each surgical clinic (list A). Blank = not entered.</p>
+                <div class="opd">
+                  @for (c of r.clinicsA; track c) {
+                    <label><span>{{ c }}</span><input type="number" min="0" [name]="'opd-' + $index" [(ngModel)]="eOpd[c]" /></label>
+                  }
+                </div>
+                <p class="faint">Total {{ opdTotal().toLocaleString() }} consultations.</p>
+              </fieldset>
+              <fieldset>
+                <legend>Anaesthesia <span class="faint">— for C14 anaesthesia duration</span></legend>
+                <p class="faint">Average anaesthesia start → end this week, from the anaesthesia record. The admissions file has no anaesthesia times.</p>
+                <label class="one">Average duration (minutes) <input type="number" min="0" max="1440" step="1" name="anMin" [(ngModel)]="eAnMin" /></label>
+                <label class="one">Cases it covers <input type="number" min="0" name="anCases" [(ngModel)]="eAnCases" />
+                  <span class="faint">Weights the hospital in the group average. Blank = the cases performed.</span></label>
+              </fieldset>
+            </div>
+            <div class="row"><button class="btn primary" type="submit" [disabled]="busy()">Save entries</button></div>
+          </form>
+        </section>
         <section class="card output">
           <div>
             <h2>Output</h2>
-            <p class="muted">The week's results as an Excel workbook, with the output tabs of the WDS workbook:
-              KPI Ref · Dashboard #1 OPD · Dashboard #2 ER · Dashboard #3 Booking · Rejection Reasons · Cancellations · Above target · Trends (every week up to this one) · Data checks,
+            <p class="muted">The week's results as an Excel workbook:
+              KPI Ref (every KPI against the previous week) · OPD · ER · Booking · Intra-op · Supporting · Rejection Reasons · Cancellations · Above target · Trends · Data checks,
               then the three input tabs with the rows as uploaded.</p>
           </div>
-          <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="ORT Dashboard.xlsx" />
+          <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="OR Performance Dashboard.xlsx" />
         </section>
       </v-page>
     } @else {
@@ -490,6 +530,19 @@ export class NewWeekPage {
     .dl { display: inline-block; font-size: 12px; margin: 4px 0 6px 2px; }
     .btn.danger { color: var(--bad); }
     .open { margin-left: 8px; font-weight: 600; white-space: nowrap; }
+    .entries { margin-top: 14px; }
+    .ent-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .ent-grid { grid-template-columns: 1fr; } }
+    fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px 12px; margin: 0; min-width: 0; }
+    legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+    fieldset p { margin: 4px 0 8px; font-size: 12px; }
+    .opd { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; }
+    .opd label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+    .opd label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .opd input { width: 90px; flex: none; }
+    .one { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 10px; max-width: 260px; }
+    .one span { font-weight: 400; font-size: 12px; }
+    .entries .row { margin-top: 12px; }
     .output { margin-top: 14px; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
     .output h2 { margin: 0 0 4px; }
     .output p { margin: 0; max-width: 760px; }
@@ -514,6 +567,8 @@ export class WeekDetailsPage {
   errorWeek = signal<string | null>(null);
   weekTitle = (id: string) => this.store.weeks.value()?.find(w => w.id === id)?.title ?? 'that week';
   eTitle = ''; eElective: number | null = null; eWeek = '';
+  eOpd: Record<string, number | null> = {}; eAnMin: number | null = null; eAnCases: number | null = null;
+  opdTotal(): number { return Object.values(this.eOpd).reduce<number>((a, v) => a + (v === null || v === undefined || String(v) === '' ? 0 : Number(v)), 0); }
   label = weekLabel; chip = chipKind; dmy = dmy;
   private filledFor = '';
 
@@ -526,6 +581,9 @@ export class WeekDetailsPage {
   private fill(r: KpiWeekResult): void {
     this.filledFor = r.week.id + r.week.updatedAt;
     this.eTitle = r.week.title; this.eElective = r.week.electiveCasesPerformed; this.eWeek = r.week.weekStartFixed ? r.week.weekStart : '';
+    const opd = r.entries.opdConsultations ?? {};
+    this.eOpd = Object.fromEntries(r.clinicsA.map(c => [c, opd[c] ?? null]));
+    this.eAnMin = r.entries.anaesthesiaMinutes; this.eAnCases = r.entries.anaesthesiaCases;
   }
 
   files(r: KpiWeekResult) {
@@ -541,8 +599,19 @@ export class WeekDetailsPage {
     await this.run(() => {
       const elective = this.eElective === null || String(this.eElective) === '' ? null : Number(this.eElective);
       return firstValueFrom(this.api.patch<KpiWeekResult>(`kpi/weeks/${this.id()}`,
-        { title: this.eTitle, electiveCasesPerformed: elective, weekStart: this.eWeek || null, weekAutomatic: !this.eWeek }));
+        { title: this.eTitle, electiveCasesPerformed: elective, electiveSet: true, weekStart: this.eWeek || null, weekAutomatic: !this.eWeek }));
     });
+  }
+
+  async saveEntries(e: Event): Promise<void> {
+    e.preventDefault();
+    const num = (v: number | null) => v === null || v === undefined || String(v) === '' ? null : Number(v);
+    const opd: Record<string, number> = {};
+    for (const [c, v] of Object.entries(this.eOpd)) { const n = num(v); if (n !== null) opd[c] = n; }
+    await this.run(() => firstValueFrom(this.api.patch<KpiWeekResult>(`kpi/weeks/${this.id()}`, {
+      electiveSet: false, weekAutomatic: false,
+      entries: { opdConsultations: opd, anaesthesiaMinutes: num(this.eAnMin), anaesthesiaCases: num(this.eAnCases) },
+    })));
   }
 
   async replace(kind: string, f: File): Promise<void> {

@@ -29,12 +29,12 @@ public sealed class SettingsImportTests(ITestOutputHelper output)
             var (a, b) = (d.Surgeons[i], p.Surgeons[i]);
             Assert.Equal((a.DisplayName, a.EmployeeNo, a.Specialty, a.ReportName), (b.DisplayName, b.EmployeeNo, b.Specialty, b.ReportName));
         }
-        foreach (var t in d.Targets.Where(t => t.Code != "K5"))
+        foreach (var t in d.Targets.Where(t => t.Code != "A5"))
         {
             var got = p.Targets.Single(x => x.Code == t.Code);
             Assert.Equal((t.Baseline, t.Target), (got.Baseline, got.Target));
         }
-        Assert.DoesNotContain(p.Targets, t => t.Code == "K5");
+        Assert.DoesNotContain(p.Targets, t => t.Code == "A5");
         // The shipped mapping reproduces every category the workbook chose (46 of the 55 rows are categorised).
         Assert.Equal(46, p.Rules!.Categorised);
         Assert.Empty(p.Rules.Mismatches);

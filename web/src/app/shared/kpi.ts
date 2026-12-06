@@ -1,71 +1,250 @@
-import { Component, computed, input, model, output, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
 import { formatDec } from '../core/decimal';
-import { KpiValue } from '../core/models';
-import { BarRow, CHARTS, ChartSeries } from './charts';
+import { KpiCompare, KpiValue } from '../core/models';
 import { Icon } from './icon';
 
-/** A KPI value as shown: percentages ×100 with one decimal, days with two. */
+/** A KPI value as shown: percentages ×100 with one decimal, days with two, minutes and counts whole. */
 export function kpiText(v: number | null | undefined, unit: string): string {
   if (v === null || v === undefined) return '—';
-  return unit === '%' ? `${formatDec(String(v * 100), 1)}%` : `${formatDec(String(v), 2)} d`;
+  switch (unit) {
+    case '%': return `${formatDec(String(v * 100), 1)}%`;
+    case 'days': return `${formatDec(String(v), 2)} d`;
+    case 'hours': return `${formatDec(String(v), 1)} h`;
+    case 'min': return `${formatDec(String(Math.round(v)), 0)} min`;
+    default: return Math.round(v).toLocaleString('en-US');
+  }
 }
+/** A change between two weeks: percentage points for %, signed. */
+export function changeText(v: number | null | undefined, unit: string): string {
+  if (v === null || v === undefined) return '—';
+  const sign = v > 0 ? '+' : v < 0 ? '−' : '±';
+  const a = Math.abs(v);
+  switch (unit) {
+    case '%': return `${sign}${formatDec(String(a * 100), 1)} pp`;
+    case 'days': return `${sign}${formatDec(String(a), 2)} d`;
+    case 'hours': return `${sign}${formatDec(String(a), 1)} h`;
+    case 'min': return `${sign}${formatDec(String(Math.round(a)), 0)} min`;
+    default: return `${sign}${Math.round(a).toLocaleString('en-US')}`;
+  }
+}
+export const dirArrow = (d: string | null | undefined, change: number | null | undefined): string =>
+  change === null || change === undefined ? '' : change > 0 ? '▲' : change < 0 ? '▼' : '■';
+export const betterText = (b: string): string => b === 'higher' ? 'Higher is better' : b === 'lower' ? 'Lower is better' : 'No direction';
 export const dmy = (iso: string | null | undefined): string => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—';
 export const weekLabel = (w: { weekStart: string; weekEnd: string }): string => `${dmy(w.weekStart)} – ${dmy(w.weekEnd)}`;
 export const chipKind = (s: string): string => s === 'OK' || s === 'READY' ? 'good' : s === 'CHECK' ? 'bad' : s === 'INFO' ? 'info' : 'warn';
 
-// ── KPI card: baseline · this week · target, status line and a three-column chart ──
+// ── Sparkline: the last weeks of a KPI, ending in an arrow that points the way the latest week moved ──
+
+let sparkId = 0;
+
+@Component({
+  selector: 'v-spark',
+  template: `
+    @if (path(); as p) {
+      <svg [attr.viewBox]="'-2 -6 ' + (w + 10) + ' ' + (h + 12)" [attr.width]="w + 10" [attr.height]="h + 12" role="img" [attr.aria-label]="aria()">
+        <defs>
+          <marker [attr.id]="id" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" [attr.fill]="color()" />
+          </marker>
+        </defs>
+        <path [attr.d]="p" fill="none" [attr.stroke]="color()" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" [attr.marker-end]="'url(#' + id + ')'" />
+      </svg>
+    } @else { <span class="faint">—</span> }
+  `,
+  styles: `:host { display: inline-flex; align-items: center; } svg { overflow: visible; }`,
+})
+export class Spark {
+  values = input<(number | null)[]>([]);
+  label = input('Trend');
+  /** better · worse · same: colours the line green, red or grey. */
+  direction = input<string | null | undefined>(null);
+  id = `spark-arrow-${++sparkId}`;
+  w = 44; h = 18;
+  color = computed(() => this.direction() === 'better' ? 'var(--good)' : this.direction() === 'worse' ? 'var(--bad)' : 'var(--chart-1)');
+  private points = computed(() => {
+    const v = this.values();
+    const nums = v.filter((x): x is number => x !== null);
+    if (nums.length < 2) return [];
+    const lo = Math.min(...nums), hi = Math.max(...nums), span = hi - lo || 1;
+    const step = v.length > 1 ? this.w / (v.length - 1) : 0;
+    return v.map((x, i) => x === null ? null : { x: i * step, y: this.h - ((x - lo) / span) * this.h });
+  });
+  path = computed(() => {
+    let d = '', pen = false;
+    for (const p of this.points()) {
+      if (!p) { pen = false; continue; }
+      d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`; pen = true;
+    }
+    return d || null;
+  });
+  aria = computed(() => {
+    const n = this.values().filter((x): x is number => x !== null);
+    if (n.length < 2) return this.label();
+    const a = n[n.length - 2], b = n[n.length - 1];
+    return `${this.label()}: ${b > a ? 'up' : b < a ? 'down' : 'flat'} on the previous week`;
+  });
+}
+
+// ── KPI formula: an (i) button that opens how the KPI is calculated ──
+
+/** What the popup shows: the KPI and, when known, this week's figures. */
+export interface KpiFormula {
+  code: string; name: string; unit: string; better: string; method: string; source: string;
+  value?: number | null; numerator?: number | null; denominator?: number | null; basis?: number | null; detail?: string | null;
+}
+
+@Component({
+  selector: 'v-kpi-info',
+  imports: [Icon],
+  host: { '(document:click)': 'outside($event)', '(document:keydown.escape)': 'close()', '(window:scroll)': 'close()', '(window:resize)': 'close()' },
+  template: `
+    <button #btn type="button" class="info-btn" [class.on]="open()" (click)="toggle(btn, $event)"
+            [attr.aria-label]="'How ' + kpi().name + ' is calculated'" [attr.aria-expanded]="open()"><v-icon name="info" [size]="14" /></button>
+    @if (open()) {
+      <div #pop class="pop" role="dialog" [attr.aria-label]="kpi().name + ' formula'" [style.top.px]="pos().top" [style.left.px]="pos().left" (click)="$event.stopPropagation()">
+        <div class="h"><span class="code">{{ kpi().code }}</span> {{ kpi().name }}</div>
+        <div class="lbl">Formula</div>
+        <div class="f">{{ kpi().method }}</div>
+        @if (thisWeek(); as w) { <div class="lbl">This week</div><div class="w">{{ w }}</div> }
+        <dl>
+          <dt>Source</dt><dd>{{ kpi().source }}</dd>
+          <dt>Unit</dt><dd>{{ unitText() }}</dd>
+          <dt>Direction</dt><dd>{{ better(kpi().better) }}</dd>
+        </dl>
+      </div>
+    }
+  `,
+  styles: `
+    :host { display: inline-flex; vertical-align: middle; }
+    .info-btn { display: inline-flex; align-items: center; justify-content: center; padding: 2px; border: 0; border-radius: 50%; background: none; color: var(--text-3); cursor: pointer; }
+    .info-btn:hover, .info-btn.on { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pop { position: fixed; z-index: 100; width: min(420px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; box-sizing: border-box;
+           background: color-mix(in srgb, var(--accent) 6%, var(--surface-solid)); border: 1.5px solid color-mix(in srgb, var(--accent) 50%, transparent);
+           border-top: 4px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 12px 14px;
+           font-size: 13px; font-weight: 400; color: var(--text-2); text-align: left; white-space: normal; line-height: 1.45; text-transform: none; letter-spacing: 0; }
+    .h { font-weight: 700; color: var(--text); font-size: 14px; margin-bottom: 8px; }
+    .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
+    .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); margin-top: 6px; }
+    .f, .w { margin: 4px 0 6px; padding: 7px 9px; border-radius: 8px; background: var(--surface-solid); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+             color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 8px 0 0; }
+    dt { font-weight: 600; color: var(--text); } dd { margin: 0; }
+  `,
+})
+export class KpiInfo implements OnDestroy {
+  private host = inject(ElementRef<HTMLElement>);
+  kpi = input.required<KpiFormula>();
+  open = signal(false);
+  private popRef = viewChild<ElementRef<HTMLElement>>('pop');
+  /**
+   * The popup lives on the page body while open: a card's blur effect would otherwise make "fixed" relative to the
+   * card and a table's scroll box would clip it. It is put back before Angular removes it.
+   */
+  constructor() { effect(() => { const el = this.popRef()?.nativeElement; if (el && el.parentNode !== document.body) document.body.appendChild(el); }); }
+  close(): void {
+    const el = this.popRef()?.nativeElement;
+    if (el && el.parentNode === document.body) this.host.nativeElement.appendChild(el);
+    this.open.set(false);
+  }
+  ngOnDestroy(): void { this.popRef()?.nativeElement.remove(); }
+  pos = signal({ top: 0, left: 0 });
+  better = betterText;
+  unitText = computed(() => ({ '%': 'Percentage', days: 'Days', hours: 'Hours', min: 'Minutes', count: 'Count' } as Record<string, string>)[this.kpi().unit] ?? this.kpi().unit);
+  thisWeek = computed(() => {
+    const k = this.kpi();
+    if (k.value === undefined) return null;
+    if (k.value === null) return 'No data this week';
+    const v = kpiText(k.value, k.unit);
+    if (k.numerator !== null && k.numerator !== undefined && k.denominator) return `${k.numerator.toLocaleString()} ÷ ${k.denominator.toLocaleString()} = ${v}`;
+    return `${v}${k.basis ? ` (n = ${k.basis.toLocaleString()})` : ''}${k.detail ? ` · ${k.detail}` : ''}`;
+  });
+
+  toggle(btn: HTMLElement, e: Event): void {
+    e.stopPropagation();
+    if (this.open()) { this.close(); return; }
+    const r = btn.getBoundingClientRect(), w = Math.min(420, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(r.left - 12, window.innerWidth - w - 12));
+    const below = r.bottom + 6, room = window.innerHeight - below;
+    this.pos.set({ top: room > 260 ? below : Math.max(12, r.top - 6 - Math.min(320, window.innerHeight * 0.7)), left });
+    this.open.set(true);
+  }
+  outside(e: Event): void {
+    const t = e.target as Node;
+    if (this.open() && !this.host.nativeElement.contains(t) && !this.popRef()?.nativeElement.contains(t)) this.close();
+  }
+}
+
+// ── KPI card: this week against the previous week, baseline and target ──
 
 @Component({
   selector: 'v-kpi-card',
-  imports: [...CHARTS],
+  imports: [Spark, KpiInfo],
   template: `
     <section class="card kpi">
-      <h3>{{ kpi().code.replace('K', '') }}. {{ kpi().name }}</h3>
-      <div class="kpi-nums">
-        <div><span class="k">Baseline</span><span class="v num">{{ t(kpi().baseline) }}</span></div>
-        <div class="now"><span class="k">This week</span><span class="v num">{{ t(kpi().value) }}</span></div>
-        <div><span class="k">Target</span><span class="v num">{{ t(kpi().target) }}</span></div>
+      <h3><span class="code">{{ kpi().code }}</span> {{ kpi().name }} <v-kpi-info [kpi]="kpi()" /></h3>
+      <div class="now">
+        <span class="v num">{{ t(kpi().value) }}</span>
+        @if (cmp(); as c) {
+          @if (c.change !== null) {
+            <span class="chg" [class]="'chg ' + (c.direction ?? 'same')" [title]="'Previous week ' + t(c.previous)">
+              {{ arrow(c.direction, c.change) }} {{ chg(c.change) }}</span>
+          }
+        }
       </div>
-      <p class="status" [class]="'status ' + kpi().status">{{ statusText() }}</p>
-      @if (bars().length) { <v-columns [rows]="bars()" [series]="series" [format]="fmt" [tickFormat]="fmt" /> }
+      <dl class="kpi-nums">
+        <div><dt title="Previous week">Last week</dt><dd class="num">{{ t(cmp()?.previous ?? null) }}</dd></div>
+        <div><dt>Baseline</dt><dd class="num">{{ t(kpi().baseline) }}</dd></div>
+        <div class="tgt"><dt>Target</dt><dd class="num">{{ t(kpi().target) }}</dd></div>
+        @if (cmp()?.rolling4 !== null && cmp()?.rolling4 !== undefined) { <div><dt title="4-week rolling value">4 weeks</dt><dd class="num">{{ t(cmp()!.rolling4) }}</dd></div> }
+      </dl>
+      <div class="foot">
+        <p class="status" [class]="'status ' + kpi().status">{{ statusText() }}</p>
+        @if (cmp()?.trend; as tr) { <v-spark [values]="tr" [direction]="cmp()?.direction" [label]="kpi().name + ', last weeks'" /> }
+      </div>
       <p class="faint basis">{{ basis() }}</p>
     </section>
   `,
   styles: `
-    .kpi h3 { margin: 0 0 10px; font-size: 15px; }
-    .kpi-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
-    .kpi-nums div { display: grid; gap: 2px; }
-    .kpi-nums .k { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
-    .kpi-nums .v { font-size: 20px; font-weight: 600; }
-    .kpi-nums .now .v { color: var(--accent-strong); font-size: 24px; }
-    .status { margin: 0 0 8px; font-weight: 600; font-size: 13px; }
+    :host { display: block; height: 100%; }
+    .kpi { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
+    .kpi h3 { margin: 0 0 8px; font-size: 14.5px; line-height: 1.3; min-height: 2.6em; }
+    .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; vertical-align: 1px; }
+    .now { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+    .now .v { font-size: 26px; font-weight: 700; color: var(--text); }
+    .chg { font-size: 13px; font-weight: 600; }
+    .chg.better { color: var(--good); } .chg.worse { color: var(--bad); } .chg.same { color: var(--text-3); }
+    .kpi-nums { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 0 0 10px; border: 1px solid var(--border);
+                border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; }
+    .kpi-nums div { display: grid; gap: 2px; padding: 7px 10px; min-width: 0; }
+    .kpi-nums div + div { border-left: 1px solid var(--border); }
+    .kpi-nums dt { font-size: 11.5px; font-weight: 500; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kpi-nums dd { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .kpi-nums .tgt { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+    .kpi-nums .tgt dd { color: var(--accent-strong); }
+    .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+    .status { margin: 0; font-weight: 600; font-size: 13px; }
     .status.on { color: var(--good); } .status.off { color: var(--bad); } .status.none, .status.nodata { color: var(--text-3); }
-    .basis { margin: 6px 0 0; font-size: 12px; }
+    .basis { margin: 6px 0 0; font-size: 12px; min-height: 2.8em; }
   `,
 })
 export class KpiCard {
   kpi = input.required<KpiValue>();
-  series: ChartSeries[] = [{ name: 'Value', color: 'var(--chart-1)' }];
+  cmp = input<KpiCompare | null | undefined>(null);
   t(v: number | null): string { return kpiText(v, this.kpi().unit); }
-  fmt = (v: number): string => this.kpi().unit === '%' ? `${formatDec(String(v), 0)}%` : formatDec(String(v), 1);
-  bars = computed<BarRow[]>(() => {
-    const k = this.kpi(), m = k.unit === '%' ? 100 : 1;
-    const rows: BarRow[] = [];
-    if (k.baseline !== null) rows.push({ key: 'b', label: 'Baseline', values: [k.baseline * m] });
-    if (k.value !== null) rows.push({ key: 'w', label: 'This week', values: [k.value * m] });
-    if (k.target !== null) rows.push({ key: 't', label: 'Target', values: [k.target * m] });
-    return rows;
-  });
+  chg(v: number | null): string { return changeText(v, this.kpi().unit); }
+  arrow = dirArrow;
   statusText = computed(() => {
     const k = this.kpi();
     if (k.status === 'nodata') return '● No data this week';
-    if (k.status === 'none') return 'No target set';
-    return k.status === 'on' ? '● On target' : `● Off target — gap ${kpiText(k.gap, k.unit)}`;
+    if (k.status === 'none') return k.better === 'none' ? 'Monitored' : 'No target set';
+    return k.status === 'on' ? '● On target' : `● Off target (${kpiText(k.gap, k.unit)})`;
   });
   basis = computed(() => {
     const k = this.kpi();
-    if (k.numerator !== null && k.denominator !== null) return `${k.numerator} of ${k.denominator} · ${k.method}`;
-    return `${k.basis ?? 0} cases · ${k.method}`;
+    const n = k.numerator !== null && k.denominator !== null ? `${k.numerator} of ${k.denominator}` : `n = ${k.basis ?? 0}`;
+    return k.detail ? `${n} · ${k.detail}` : n;
   });
 }
 

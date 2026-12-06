@@ -11,8 +11,10 @@ public static class Endpoints
 {
     public sealed record LoginBody(string UserName, string Password);
     public sealed record SetupBody(Dictionary<string, string> Passwords);
-    public sealed record WeekUpdate(string? Title, int? ElectiveCasesPerformed, string? WeekStart, bool WeekAutomatic);
-    public sealed record SettingsUpdate(List<string>? Clinics, List<KpiTargetDto>? Targets, List<KpiSurgeonDto>? Surgeons, List<KpiRuleDto>? RejectionRules);
+    public sealed record WeekUpdate(string? Title, int? ElectiveCasesPerformed, bool ElectiveSet, string? WeekStart, bool WeekAutomatic, KpiWeekEntries? Entries);
+    public sealed record SettingsUpdate(string? Hospital, List<string>? ClinicsA, List<string>? ClinicsB, List<string>? Clinics,
+        List<KpiTargetDto>? Targets, List<KpiSurgeonDto>? Surgeons, List<KpiRuleDto>? RejectionRules);
+    public sealed record HospitalUpdate(string? Name, List<string>? OrRooms, string? SessionStart, string? SessionEnd, List<int>? WorkingDays);
     public sealed record Me(string UserName, string DisplayName, string Role);
 
     public const long MaxUpload = 100_000_000;
@@ -65,9 +67,14 @@ public static class Endpoints
             return Results.NoContent();
         });
 
+        // ── Hospitals: everyone signed in reads them; only admin changes a hospital's theatre set-up ──
+        api.MapGet("/hospitals", (KpiService s, CancellationToken ct) => s.HospitalsAsync(ct)).RequireAuthorization();
+        api.MapPut("/hospitals/{slug}", (string slug, HospitalUpdate body, KpiService s, CancellationToken ct) =>
+            s.SaveHospitalAsync(slug, body.Name, body.OrRooms, body.SessionStart, body.SessionEnd, body.WorkingDays, ct)).RequireAuthorization(Roles.Admin);
+
         // ── Weeks ──
         var kpi = api.MapGroup("/kpi").RequireAuthorization();
-        kpi.MapGet("/weeks", (KpiService s, CancellationToken ct) => s.ListAsync(ct));
+        kpi.MapGet("/weeks", (string? hospital, KpiService s, CancellationToken ct) => s.ListAsync(hospital, ct));
         kpi.MapPost("/weeks", async (HttpRequest req, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
         {
             var form = await ReadFormAsync(req, ct);
@@ -78,7 +85,7 @@ public static class Endpoints
                     if (form.Files.GetFile(kind) is { Length: > 0 } f) files.Add(new KpiUpload(kind, f.FileName, f.OpenReadStream()));
                 int? elective = string.IsNullOrWhiteSpace(form["electiveCasesPerformed"]) ? null
                     : int.TryParse(form["electiveCasesPerformed"], out var n) ? n : throw AppError.Invalid("Elective cases performed must be a whole number.");
-                var result = await s.CreateAsync(user.Identity!.Name!, form["title"].ToString(), ParseDate(form["weekStart"]), elective, files, ct);
+                var result = await s.CreateAsync(user.Identity!.Name!, form["hospital"].ToString(), form["title"].ToString(), ParseDate(form["weekStart"]), elective, files, ct);
                 return Results.Json(result, KpiService.Json);
             }
             finally { foreach (var f in files) await f.Content.DisposeAsync(); }
@@ -90,14 +97,16 @@ public static class Endpoints
             try
             {
                 foreach (var f in form.Files.Where(f => f.Length > 0)) files.Add((f.FileName, f.OpenReadStream()));
-                return Results.Json(await s.InspectAsync(files, ct), KpiService.Json);
+                return Results.Json(await s.InspectAsync(form["hospital"].ToString(), files, ct), KpiService.Json);
             }
             finally { foreach (var (_, st) in files) await st.DisposeAsync(); }
         });
         kpi.MapGet("/weeks/{id:guid}", async (Guid id, KpiService s, CancellationToken ct) =>
             Results.Content(await s.ResultJsonAsync(id, ct), "application/json"));
         kpi.MapPatch("/weeks/{id:guid}", (Guid id, WeekUpdate body, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
-            s.UpdateAsync(user.Identity!.Name!, id, body.Title, body.ElectiveCasesPerformed, ParseDate(body.WeekStart), body.WeekAutomatic, ct));
+            s.UpdateAsync(user.Identity!.Name!, id, body.Title, body.ElectiveCasesPerformed, body.ElectiveSet, ParseDate(body.WeekStart), body.WeekAutomatic, body.Entries, ct));
+        kpi.MapGet("/weeks/{id:guid}/comparison", async (Guid id, KpiService s, CancellationToken ct) =>
+            Results.Json(await s.ComparisonAsync(id, ct), KpiService.Json));
         kpi.MapPost("/weeks/{id:guid}/files/{kind}", async (Guid id, string kind, HttpRequest req, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
         {
             var form = await ReadFormAsync(req, ct);
@@ -121,12 +130,20 @@ public static class Endpoints
             await s.DeleteAsync(id, ct);
             return Results.NoContent();
         }).RequireAuthorization(Roles.Admin);
-        kpi.MapGet("/trends", (KpiService s, CancellationToken ct) => s.TrendsAsync(ct));
+        kpi.MapGet("/trends", async (string? hospital, KpiService s, CancellationToken ct) => Results.Json(await s.TrendsAsync(hospital, ct), KpiService.Json));
+
+        // ── Group overview: the three hospitals side by side for one reporting week ──
+        kpi.MapGet("/group", async (string? weekStart, KpiService s, CancellationToken ct) => Results.Json(await s.GroupAsync(ParseDate(weekStart), ct), KpiService.Json));
+        kpi.MapGet("/group/export", async (string? weekStart, KpiService s, CancellationToken ct) =>
+        {
+            var (content, name) = await s.GroupExportAsync(ParseDate(weekStart), ct);
+            return Results.File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
+        });
 
         // ── Settings: everyone signed in may read them (the dashboards show targets); only admin changes them ──
-        kpi.MapGet("/settings", (KpiService s, CancellationToken ct) => s.SettingsAsync(ct));
+        kpi.MapGet("/settings", (string? hospital, KpiService s, CancellationToken ct) => s.SettingsAsync(hospital, ct));
         kpi.MapPut("/settings", (SettingsUpdate body, KpiService s, CancellationToken ct) =>
-            s.SaveSettingsAsync(body.Clinics, body.Targets, body.Surgeons, body.RejectionRules, ct)).RequireAuthorization(Roles.Admin);
+            s.SaveSettingsAsync(body.Hospital, body.ClinicsA, body.ClinicsB, body.Clinics, body.Targets, body.Surgeons, body.RejectionRules, ct)).RequireAuthorization(Roles.Admin);
         kpi.MapPost("/settings/import/preview", async (HttpRequest req, KpiService s, CancellationToken ct) =>
         {
             var form = await ReadFormAsync(req, ct);

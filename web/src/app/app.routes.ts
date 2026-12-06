@@ -1,38 +1,42 @@
 import { Routes } from '@angular/router';
 import { adminGuard, authGuard } from './core/auth';
-import { Dashboard, TrendsPage } from './features/dashboards';
+import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
 import { SettingsImportPage } from './features/settings-import';
-import { ClinicsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
+import { ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
 import { NewWeekPage, WeekDetailsPage, WeeksPage } from './features/weeks';
 import { Login, Setup } from './layout/login';
 import { Shell } from './layout/shell';
 
 export const routes: Routes = [
-  { path: 'login', component: Login, title: 'Sign in · ORT Dashboard' },
-  { path: 'setup', component: Setup, title: 'Set up · ORT Dashboard' },
+  { path: 'login', component: Login, title: 'Sign in · OR Performance Dashboard' },
+  { path: 'setup', component: Setup, title: 'Set up · OR Performance Dashboard' },
   {
     path: '', component: Shell, canActivate: [authGuard], children: [
       { path: '', pathMatch: 'full', redirectTo: 'dashboards/overview' },
-      { path: 'dashboards/overview', component: Dashboard, data: { view: 'overview' }, title: 'Overview · ORT Dashboard' },
-      { path: 'dashboards/opd', component: Dashboard, data: { view: 'opd' }, title: 'OPD to OR · ORT Dashboard' },
-      { path: 'dashboards/er', component: Dashboard, data: { view: 'er' }, title: 'ER to OR · ORT Dashboard' },
-      { path: 'dashboards/booking', component: Dashboard, data: { view: 'booking' }, title: 'Booking · ORT Dashboard' },
-      { path: 'dashboards/cancellations', component: Dashboard, data: { view: 'cancellations' }, title: 'Cancellations · ORT Dashboard' },
-      { path: 'dashboards/rejections', component: Dashboard, data: { view: 'rejections' }, title: 'Insurance rejections · ORT Dashboard' },
-      { path: 'dashboards/above-target', component: Dashboard, data: { view: 'above' }, title: 'Above-target cases · ORT Dashboard' },
-      { path: 'dashboards/trends', component: TrendsPage, title: 'Trends · ORT Dashboard' },
-      { path: 'weeks', component: WeeksPage, title: 'Weeks · ORT Dashboard' },
-      { path: 'weeks/new', component: NewWeekPage, title: 'New week · ORT Dashboard' },
-      { path: 'weeks/:id', component: WeekDetailsPage, title: 'Week · ORT Dashboard' },
-      { path: 'data-checks', component: Dashboard, data: { view: 'checks' }, title: 'Data checks · ORT Dashboard' },
+      { path: 'dashboards/overview', component: Dashboard, data: { view: 'overview' }, title: 'Overview · OR Performance Dashboard' },
+      { path: 'dashboards/opd', component: Dashboard, data: { view: 'opd' }, title: 'OPD to OR · OR Performance Dashboard' },
+      { path: 'dashboards/er', component: Dashboard, data: { view: 'er' }, title: 'ER to surgery · OR Performance Dashboard' },
+      { path: 'dashboards/booking', component: Dashboard, data: { view: 'booking' }, title: 'Booking · OR Performance Dashboard' },
+      { path: 'dashboards/intra-op', component: Dashboard, data: { view: 'intraop' }, title: 'Intra-op · OR Performance Dashboard' },
+      { path: 'dashboards/supporting', component: Dashboard, data: { view: 'supporting' }, title: 'Supporting KPIs · OR Performance Dashboard' },
+      { path: 'group', component: GroupPage, title: 'Group overview · OR Performance Dashboard' },
+      { path: 'dashboards/cancellations', component: Dashboard, data: { view: 'cancellations' }, title: 'Cancellations · OR Performance Dashboard' },
+      { path: 'dashboards/rejections', component: Dashboard, data: { view: 'rejections' }, title: 'Insurance rejections · OR Performance Dashboard' },
+      { path: 'dashboards/above-target', component: Dashboard, data: { view: 'above' }, title: 'Above-target cases · OR Performance Dashboard' },
+      { path: 'dashboards/trends', component: TrendsPage, title: 'Trends · OR Performance Dashboard' },
+      { path: 'weeks', component: WeeksPage, title: 'Week history · OR Performance Dashboard' },
+      { path: 'weeks/new', component: NewWeekPage, title: 'Add week · OR Performance Dashboard' },
+      { path: 'weeks/:id', component: WeekDetailsPage, title: 'Week · OR Performance Dashboard' },
+      { path: 'data-checks', component: Dashboard, data: { view: 'checks' }, title: 'Data checks · OR Performance Dashboard' },
       { path: 'settings', canActivate: [adminGuard], children: [
-        { path: '', pathMatch: 'full', redirectTo: 'clinics' },
-        { path: 'clinics', component: ClinicsPage, title: 'Clinics · ORT Dashboard' },
-        { path: 'targets', component: TargetsPage, title: 'Baselines and targets · ORT Dashboard' },
-        { path: 'rules', component: RulesPage, title: 'Rejection mapping · ORT Dashboard' },
-        { path: 'surgeons', component: SurgeonsPage, title: 'Surgeon roster · ORT Dashboard' },
-        { path: 'users', component: UsersPage, title: 'Users · ORT Dashboard' },
-        { path: 'import', component: SettingsImportPage, title: 'Import settings · ORT Dashboard' },
+        { path: '', pathMatch: 'full', redirectTo: 'hospitals' },
+        { path: 'hospitals', component: HospitalsPage, title: 'Hospitals · OR Performance Dashboard' },
+        { path: 'clinics', component: ClinicsPage, title: 'Clinics · OR Performance Dashboard' },
+        { path: 'targets', component: TargetsPage, title: 'Baselines and targets · OR Performance Dashboard' },
+        { path: 'rules', component: RulesPage, title: 'Rejection mapping · OR Performance Dashboard' },
+        { path: 'surgeons', component: SurgeonsPage, title: 'Surgeon roster · OR Performance Dashboard' },
+        { path: 'users', component: UsersPage, title: 'Users · OR Performance Dashboard' },
+        { path: 'import', component: SettingsImportPage, title: 'Import settings · OR Performance Dashboard' },
       ] },
     ],
   },

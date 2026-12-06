@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using KpiWorkbook.Api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -14,8 +15,9 @@ public sealed record DataPaths(string Root)
 }
 
 /// <summary>
-/// Weeks of the WDS weekly KPIs. Each week stores the rows of its three source files and the calculated result;
-/// the KPIs are recalculated whenever a file, the week or the settings change.
+/// Weeks of each hospital's OR KPIs. Each week stores the rows of its three source files and the calculated result.
+/// A hospital's weeks are recalculated together whenever a file, a week or the settings change, since surgery-dated
+/// KPIs read every file of the hospital.
 /// </summary>
 public sealed class KpiService(KpiDbContext db, DataPaths paths)
 {
@@ -23,21 +25,75 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     public static readonly string[] Kinds = [Admissions, Approvals, Cancellations];
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    // ── Weeks ───────────────────────────────────────────────────────────────
+    // ── Hospitals ────────────────────────────────────────────────────────────
 
-    public async Task<KpiWeekSummary[]> ListAsync(CancellationToken ct)
+    public async Task<KpiHospitalDto[]> HospitalsAsync(CancellationToken ct)
     {
-        var weeks = await db.KpiWeeks.AsNoTracking().ToListAsync(ct);
-        return weeks.OrderByDescending(w => w.WeekStart).ThenByDescending(w => w.CreatedAt)
-            .Select(w => { var (status, kpis) = Metrics(w); return KpiCalculator.Summary(w, status, kpis); }).ToArray();
+        var counts = await db.KpiWeeks.GroupBy(w => w.HospitalId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+        return (await db.Hospitals.AsNoTracking().OrderBy(h => h.SortOrder).ToListAsync(ct)).Select(h => Dto(h, counts.GetValueOrDefault(h.Id))).ToArray();
     }
 
-    public async Task<KpiWeekResult> CreateAsync(string user, string title, DateTime? weekStart, int? elective, IReadOnlyList<KpiUpload> files, CancellationToken ct)
+    private static KpiHospitalDto Dto(Hospital h, int weeks) => new(h.Id, h.Slug, h.Name, SplitList(h.OrRooms), h.SessionStart, h.SessionEnd,
+        SplitList(h.WorkingDays).Select(d => int.TryParse(d, out var n) ? n : -1).Where(n => n is >= 0 and <= 6).Distinct().Order().ToList(), weeks);
+
+    private static List<string> SplitList(string? s) => (s ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    /// <summary>Change a hospital's name or its OR sessions (rooms, hours, working days), then recalculate its weeks.</summary>
+    public async Task<KpiHospitalDto> SaveHospitalAsync(string slug, string? name, List<string>? rooms, string? start, string? end, List<int>? days, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(title)) throw AppError.Invalid("Give the week a title, e.g. \"Week 01 · 22–28 Nov\".");
+        var h = await db.Hospitals.FirstOrDefaultAsync(x => x.Slug == slug, ct) ?? throw AppError.NotFound("The hospital");
+        if (name is not null)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100) throw AppError.Invalid("Give the hospital a name (at most 100 characters).");
+            h.Name = name.Trim();
+        }
+        TimeSpan? Hhmm(string? v, string what)
+        {
+            if (string.IsNullOrWhiteSpace(v)) return null;
+            return TimeSpan.TryParseExact(v.Trim(), @"hh\:mm", CultureInfo.InvariantCulture, out var t) ? t : throw AppError.Invalid($"{what} must be a time (HH:mm).");
+        }
+        var (s, e) = (Hhmm(start, "Session start"), Hhmm(end, "Session end"));
+        if (s is not null && e is not null && e <= s) throw AppError.Invalid("The session must end after it starts.");
+        var roomList = rooms?.Select(r => r?.Trim() ?? "").Where(r => r != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        if (roomList.Any(r => r.Contains(',') || r.Length > 50)) throw AppError.Invalid("A room name can have no comma and at most 50 characters.");
+        h.OrRooms = roomList.Count == 0 ? null : string.Join(",", roomList);
+        h.SessionStart = s?.ToString(@"hh\:mm");
+        h.SessionEnd = e?.ToString(@"hh\:mm");
+        h.WorkingDays = string.Join(",", (days ?? []).Where(d => d is >= 0 and <= 6).Distinct().Order());
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        await RecalculateHospitalAsync(h.Id, ct);
+        return (await HospitalsAsync(ct)).First(x => x.Slug == slug);
+    }
+
+    private async Task<Hospital> HospitalAsync(string? slug, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(slug)) throw AppError.Invalid("Choose the hospital.");
+        return await db.Hospitals.AsNoTracking().FirstOrDefaultAsync(h => h.Slug == slug, ct) ?? throw AppError.NotFound($"The hospital \"{slug}\"");
+    }
+
+    private static KpiHospitalRef Ref(Hospital h) => new(h.Id, h.Slug, h.Name);
+
+    // ── Weeks ───────────────────────────────────────────────────────────────
+
+    /// <summary>The weeks of one hospital (or of every hospital when none is named), newest first.</summary>
+    public async Task<KpiWeekSummary[]> ListAsync(string? hospital, CancellationToken ct)
+    {
+        var hospitals = await db.Hospitals.AsNoTracking().ToDictionaryAsync(h => h.Id, ct);
+        var q = db.KpiWeeks.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(hospital)) { var h = await HospitalAsync(hospital, ct); q = q.Where(w => w.HospitalId == h.Id); }
+        var weeks = await q.ToListAsync(ct);
+        return weeks.OrderByDescending(w => w.WeekStart).ThenBy(w => hospitals.GetValueOrDefault(w.HospitalId)?.SortOrder).ThenByDescending(w => w.CreatedAt)
+            .Select(w => { var m = Metrics(w); return KpiCalculator.Summary(w, Ref(hospitals[w.HospitalId]), m.Status, m.Kpis); }).ToArray();
+    }
+
+    public async Task<KpiWeekResult> CreateAsync(string user, string? hospital, string title, DateTime? weekStart, int? elective, IReadOnlyList<KpiUpload> files, CancellationToken ct)
+    {
+        var h = await HospitalAsync(hospital, ct);
+        if (string.IsNullOrWhiteSpace(title)) throw AppError.Invalid("Give the week a title, e.g. \"Week 22-28 Nov\".");
         if (files.All(f => f.Kind != Admissions)) throw AppError.Invalid("Upload the Consolidated Admission Requests file.");
         if (files.All(f => f.Kind != Approvals)) throw AppError.Invalid("Upload the Approval Desk file.");
-        if (elective is < 0) throw AppError.Invalid("Elective cases performed cannot be negative.");
+        if (elective is < 0) throw AppError.Invalid("Cases performed cannot be negative.");
 
         var buffered = new List<(KpiUpload File, byte[] Bytes)>();
         foreach (var f in files) buffered.Add(await BufferAsync(f, ct));
@@ -45,12 +101,12 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var now = DateTime.UtcNow;
         var week = new KpiWeek
         {
-            Id = Guid.NewGuid(), Title = title.Trim(), ElectiveCasesPerformed = elective,
+            Id = Guid.NewGuid(), HospitalId = h.Id, Title = title.Trim(), ElectiveCasesPerformed = elective,
             WeekStart = weekStart is { } ws ? KpiCalculator.Sunday(ws) : now.Date, WeekStartFixed = weekStart is not null,
             CreatedBy = user, CreatedAt = now, UpdatedBy = user, UpdatedAt = now,
         };
         AutoWeek(week, parsed);
-        await EnsureUniqueAsync(week, ct);
+        await EnsureUniqueAsync(week, h, ct);
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             db.KpiWeeks.Add(week);
@@ -60,17 +116,18 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         }
         db.ChangeTracker.Clear();
         foreach (var (f, bytes) in buffered) await SaveFileAsync(week.Id, f, bytes, ct);
-        return await RecalculateAsync(week.Id, ct);
+        return (await RecalculateHospitalAsync(h.Id, ct))[week.Id];
     }
 
     /// <summary>Replace one of the week's three files: its earlier rows are removed, the new ones stored.</summary>
     public async Task<KpiWeekResult> ReplaceFileAsync(string user, Guid id, KpiUpload file, CancellationToken ct)
     {
         var week = await WeekAsync(id, ct);
+        var h = await db.Hospitals.AsNoTracking().FirstAsync(x => x.Id == week.HospitalId, ct);
         var (f, bytes) = await BufferAsync(file, ct);
         var rows = Parse(f);
         AutoWeek(week, [(f, rows)]);
-        await EnsureUniqueAsync(week, ct);
+        await EnsureUniqueAsync(week, h, ct);
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await StoreAsync(week, f, rows, ct);
@@ -80,15 +137,15 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         }
         db.ChangeTracker.Clear();
         await SaveFileAsync(id, f, bytes, ct);
-        return await RecalculateAsync(id, ct);
+        return (await RecalculateHospitalAsync(week.HospitalId, ct))[id];
     }
 
     /// <summary>
     /// Read the files dropped on New week without storing anything: which of the three each one is (from its content,
-    /// not its name), its rows, the reporting week from the admission request dates, a suggested title, and the week
-    /// that already covers those dates, if any.
+    /// not its name), its rows, the reporting week from the admission request dates, a suggested title, and the
+    /// hospital's week that already covers those dates, if any.
     /// </summary>
-    public async Task<KpiInspect> InspectAsync(IReadOnlyList<(string FileName, Stream Content)> files, CancellationToken ct)
+    public async Task<KpiInspect> InspectAsync(string? hospital, IReadOnlyList<(string FileName, Stream Content)> files, CancellationToken ct)
     {
         if (files.Count == 0) throw AppError.Invalid("Drop the week's files.");
         if (files.Count > 10) throw AppError.Invalid("Drop at most 10 files at once.");
@@ -105,9 +162,10 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         if (found.All(f => f.Kind != Admissions)) missing.Add(Admissions);
         if (found.All(f => f.Kind != Approvals)) missing.Add(Approvals);
         KpiWeekRef? existing = null;
-        if (weekStart is { } ws)
+        if (weekStart is { } ws && !string.IsNullOrWhiteSpace(hospital))
         {
-            var hit = (await db.KpiWeeks.AsNoTracking().Select(w => new { w.Id, w.Title, w.WeekStart }).ToListAsync(ct))
+            var h = await HospitalAsync(hospital, ct);
+            var hit = (await db.KpiWeeks.AsNoTracking().Where(w => w.HospitalId == h.Id).Select(w => new { w.Id, w.Title, w.WeekStart }).ToListAsync(ct))
                 .FirstOrDefault(w => w.WeekStart.Date == ws.Date);
             if (hit is not null) existing = new KpiWeekRef(hit.Id, hit.Title);
         }
@@ -119,7 +177,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     public static string SuggestTitle(DateTime start)
     {
         var end = start.AddDays(6);
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var inv = CultureInfo.InvariantCulture;
         return start.Month == end.Month ? $"Week {start:dd}-{end.ToString("dd MMM", inv)}" : $"Week {start.ToString("dd MMM", inv)}-{end.ToString("dd MMM", inv)}";
     }
 
@@ -149,17 +207,22 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         return (null, 0, "Not one of the three files: no admission request, Approval Desk or cancellation-form headers found.", null);
     }
 
-    /// <summary>Change the title, the elective cases, or the reporting week (null = automatic from the request dates).</summary>
-    public async Task<KpiWeekResult> UpdateAsync(string user, Guid id, string? title, int? elective, DateTime? weekStart, bool weekAutomatic, CancellationToken ct)
+    /// <summary>Change the title, the cases performed, the reporting week (null = automatic) or the entries; null leaves a part as it is.</summary>
+    public async Task<KpiWeekResult> UpdateAsync(string user, Guid id, string? title, int? elective, bool electiveSet, DateTime? weekStart, bool weekAutomatic,
+        KpiWeekEntries? entries, CancellationToken ct)
     {
         var week = await WeekAsync(id, ct);
+        var h = await db.Hospitals.AsNoTracking().FirstAsync(x => x.Id == week.HospitalId, ct);
         if (title is not null)
         {
             if (string.IsNullOrWhiteSpace(title)) throw AppError.Invalid("The title cannot be empty.");
             week.Title = title.Trim();
         }
-        if (elective is < 0) throw AppError.Invalid("Elective cases performed cannot be negative.");
-        week.ElectiveCasesPerformed = elective;
+        if (electiveSet)
+        {
+            if (elective is < 0) throw AppError.Invalid("Cases performed cannot be negative.");
+            week.ElectiveCasesPerformed = elective;
+        }
         if (weekStart is { } ws) { week.WeekStart = KpiCalculator.Sunday(ws); week.WeekStartFixed = true; }
         else if (weekAutomatic)
         {
@@ -167,28 +230,36 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             var dates = await db.KpiAdmissionRows.Where(r => r.WeekId == id).Select(r => r.RequestedAt).ToListAsync(ct);
             week.WeekStart = KpiCalculator.AutoWeekStart(dates) ?? week.WeekStart;
         }
-        await EnsureUniqueAsync(week, ct);
+        if (entries is not null)
+        {
+            var opd = (entries.OpdConsultations ?? []).Where(kv => !string.IsNullOrWhiteSpace(kv.Key)).ToDictionary(kv => kv.Key.Trim(), kv => kv.Value);
+            if (opd.Values.Any(v => v < 0)) throw AppError.Invalid("OPD consultations cannot be negative.");
+            if (entries.AnaesthesiaMinutes is < 0 or > 1440) throw AppError.Invalid("Anaesthesia duration must be between 0 and 1440 minutes.");
+            if (entries.AnaesthesiaCases is < 0) throw AppError.Invalid("Anaesthesia cases cannot be negative.");
+            week.EntriesJson = JsonSerializer.Serialize(new KpiWeekEntries(opd, entries.AnaesthesiaMinutes, entries.AnaesthesiaCases), Json);
+        }
+        await EnsureUniqueAsync(week, h, ct);
         Touch(week, user);
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
-        return await RecalculateAsync(id, ct);
+        return (await RecalculateHospitalAsync(week.HospitalId, ct))[id];
     }
 
-    /// <summary>One week per reporting week (Sunday–Saturday) and one week per title, so the dashboards and Trends never hold the same week twice.</summary>
-    private async Task EnsureUniqueAsync(KpiWeek week, CancellationToken ct)
+    /// <summary>One week per hospital and reporting week (Sunday–Saturday), and one title per hospital, so dashboards and trends never hold a week twice.</summary>
+    private async Task EnsureUniqueAsync(KpiWeek week, Hospital h, CancellationToken ct)
     {
-        var others = await db.KpiWeeks.AsNoTracking().Where(w => w.Id != week.Id).Select(w => new { w.Id, w.Title, w.WeekStart }).ToListAsync(ct);
+        var others = await db.KpiWeeks.AsNoTracking().Where(w => w.Id != week.Id && w.HospitalId == week.HospitalId).Select(w => new { w.Id, w.Title, w.WeekStart }).ToListAsync(ct);
         var start = week.WeekStart.Date;
         if (others.FirstOrDefault(o => o.WeekStart.Date == start) is { } same)
-            throw new AppError(409, $"The week {start:dd/MM/yyyy} – {start.AddDays(6):dd/MM/yyyy} already exists as \"{same.Title}\". " +
+            throw new AppError(409, $"{h.Name} already has the week {start:dd/MM/yyyy} – {start.AddDays(6):dd/MM/yyyy} as \"{same.Title}\". " +
                 "Open it to replace its files, or delete it first.") { WeekId = same.Id };
         if (others.FirstOrDefault(o => string.Equals(o.Title.Trim(), week.Title.Trim(), StringComparison.OrdinalIgnoreCase)) is { } named)
-            throw new AppError(409, $"A week is already called \"{named.Title}\". Choose another title.") { WeekId = named.Id };
+            throw new AppError(409, $"{h.Name} already has a week called \"{named.Title}\". Choose another title.") { WeekId = named.Id };
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct)
     {
-        await WeekAsync(id, ct);
+        var week = await WeekAsync(id, ct);
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await db.KpiAdmissionRows.Where(r => r.WeekId == id).ExecuteDeleteAsync(ct);
@@ -199,29 +270,42 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         }
         var dir = Path.Combine(paths.Uploads, id.ToString());
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        db.ChangeTracker.Clear();
+        await RecalculateHospitalAsync(week.HospitalId, ct);
     }
 
-    /// <summary>The week's stored result as JSON (calculated once when it changed), for the dashboards.</summary>
+    /// <summary>The week's stored result as JSON (calculated when something changed), for the dashboards.</summary>
     public async Task<string> ResultJsonAsync(Guid id, CancellationToken ct)
     {
         var week = await db.KpiWeeks.AsNoTracking().FirstOrDefaultAsync(w => w.Id == id, ct) ?? throw AppError.NotFound("The week");
-        if (!string.IsNullOrEmpty(week.ResultJson)) return week.ResultJson;
-        return JsonSerializer.Serialize(await RecalculateAsync(id, ct), Json);
+        if (!string.IsNullOrEmpty(week.ResultJson) && week.CalcVersion >= KpiCalculator.Version) return week.ResultJson;
+        return JsonSerializer.Serialize((await RecalculateHospitalAsync(week.HospitalId, ct))[id], Json);
     }
 
-    /// <summary>The week's output workbook (.xlsx): KPI Ref, the three dashboards, the lists, trends up to this week, data checks, and the three input tabs.</summary>
+    private async Task<KpiWeekResult> ResultAsync(Guid id, CancellationToken ct) =>
+        JsonSerializer.Deserialize<KpiWeekResult>(await ResultJsonAsync(id, ct), Json) ?? throw AppError.NotFound("The week");
+
+    /// <summary>The week's output workbook (.xlsx): KPI Ref with the weekly comparison, the dashboards, the lists, trends up to this week, data checks, and the three input tabs.</summary>
     public async Task<(byte[] Content, string FileName)> ExportAsync(Guid id, CancellationToken ct)
     {
-        var json = await ResultJsonAsync(id, ct);
-        var result = JsonSerializer.Deserialize<KpiWeekResult>(json, Json) ?? throw AppError.NotFound("The week");
+        var result = await ResultAsync(id, ct);
         var inputs = new KpiExcelExport.Inputs(
             await db.KpiAdmissionRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct),
             await db.KpiApprovalRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct),
             await db.KpiCancellationRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct));
-        var bytes = KpiExcelExport.Build(result, await TrendsAsync(ct), inputs);
-        var safe = string.Concat(result.Week.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '-' : c)).Trim();
-        return (bytes, $"ORT Dashboard - {safe}.xlsx");
+        var bytes = KpiExcelExport.Build(result, await ComparisonAsync(id, ct), await TrendsAsync(result.Week.Hospital.Slug, ct), inputs);
+        return (bytes, $"OR Performance - {result.Week.Hospital.Name} - {SafeName(result.Week.Title)}.xlsx");
     }
+
+    /// <summary>The group overview of one week as a workbook.</summary>
+    public async Task<(byte[] Content, string FileName)> GroupExportAsync(DateTime? weekStart, CancellationToken ct)
+    {
+        var g = await GroupAsync(weekStart, ct);
+        if (g.WeekStart is null) throw AppError.NotFound("A week");
+        return (KpiExcelExport.BuildGroup(g), $"OR Performance - Group - {g.WeekStart}.xlsx");
+    }
+
+    private static string SafeName(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '-' : c)).Trim();
 
     /// <summary>One of the week's uploaded files, as it was uploaded.</summary>
     public async Task<(string Path, string FileName)> FileAsync(Guid id, string kind, CancellationToken ct)
@@ -235,36 +319,157 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         return (path, name);
     }
 
-    // ── Trends and settings ──────────────────────────────────────────────────
+    // ── Comparison, trends and the group ─────────────────────────────────────
 
-    public async Task<KpiTrends> TrendsAsync(CancellationToken ct)
+    private sealed record Stored(KpiWeek Week, string Status, Dictionary<string, double?> Kpis, Dictionary<string, KpiAgg> Aggs);
+
+    private async Task<List<Stored>> StoredAsync(Guid? hospitalId, CancellationToken ct)
     {
-        var targets = await db.KpiTargets.AsNoTracking().ToDictionaryAsync(t => t.Code, ct);
-        var weeks = (await db.KpiWeeks.AsNoTracking().ToListAsync(ct)).OrderBy(w => w.WeekStart).ThenBy(w => w.CreatedAt);
-        return new KpiTrends(
-            KpiCatalog.All.Select(d => new KpiTrendSeries(d.Code, d.Name, d.Unit, d.Better, targets.GetValueOrDefault(d.Code)?.Baseline, targets.GetValueOrDefault(d.Code)?.Target)).ToList(),
-            weeks.Select(w => new KpiTrendWeek(w.Id, w.Title, w.WeekStart.ToString("yyyy-MM-dd"), Metrics(w).Kpis)).ToList());
+        var q = db.KpiWeeks.AsNoTracking();
+        if (hospitalId is { } hid) q = q.Where(w => w.HospitalId == hid);
+        var weeks = await q.ToListAsync(ct);
+        if (weeks.Any(w => w.CalcVersion < KpiCalculator.Version))
+        {
+            foreach (var h in weeks.Where(w => w.CalcVersion < KpiCalculator.Version).Select(w => w.HospitalId).Distinct().ToList()) await RecalculateHospitalAsync(h, ct);
+            weeks = await q.ToListAsync(ct);
+        }
+        return weeks.OrderBy(w => w.WeekStart).ThenBy(w => w.CreatedAt).Select(w => { var m = Metrics(w); return new Stored(w, m.Status, m.Kpis, m.Aggs); }).ToList();
     }
 
-    public async Task<KpiSettings> SettingsAsync(CancellationToken ct)
+    private static string? Direction(string better, double? change) =>
+        change is not { } c || better == "none" ? null : Math.Abs(c) < 1e-9 ? "same" : (better == "higher") == (c > 0) ? "better" : "worse";
+
+    /// <summary>This week against the hospital's previous week: change, direction, the 4-week rolling value and the last 8 weeks.</summary>
+    public async Task<KpiWeekComparison> ComparisonAsync(Guid id, CancellationToken ct)
     {
-        var cfg = await ConfigAsync(ct);
-        return new KpiSettings(cfg.Clinics.ToList(),
-            KpiCatalog.All.Select(d => new KpiTargetDto(d.Code, d.Name, d.Unit, d.Better, cfg.Targets.GetValueOrDefault(d.Code).Baseline, cfg.Targets.GetValueOrDefault(d.Code).Target)).ToList(),
-            cfg.Surgeons.Select(s => new KpiSurgeonDto(s.Id, s.DisplayName, s.ReportName, s.EmployeeNo, s.Specialty)).ToList(),
-            cfg.RejectionRules.ToList());
+        var week = await db.KpiWeeks.AsNoTracking().FirstOrDefaultAsync(w => w.Id == id, ct) ?? throw AppError.NotFound("The week");
+        var all = await StoredAsync(week.HospitalId, ct);
+        var i = all.FindIndex(s => s.Week.Id == id);
+        var me = all[i];
+        var prev = i > 0 ? all[i - 1] : null;
+        var last8 = all.Take(i + 1).TakeLast(8).ToList();
+        var window = all.Where(s => s.Week.WeekStart > me.Week.WeekStart.AddDays(-28) && s.Week.WeekStart <= me.Week.WeekStart).ToList();
+        var rows = KpiCatalog.All.Select(d =>
+        {
+            var v = me.Kpis.GetValueOrDefault(d.Code);
+            var p = prev?.Kpis.GetValueOrDefault(d.Code);
+            double? change = v is { } a && p is { } b ? a - b : null;
+            double? rolling = KpiCatalog.Rolling.Contains(d.Code) ? RateOrNull(d, KpiAgg.Combine(d.Agg, window.Select(s => s.Aggs.GetValueOrDefault(d.Code)))) : null;
+            return new KpiCompare(d.Code, v, p, change, Direction(d.Better, change), rolling, last8.Select(s => s.Kpis.GetValueOrDefault(d.Code)).ToList());
+        }).ToList();
+        return new KpiWeekComparison(id, prev is null ? null : new KpiWeekRef(prev.Week.Id, prev.Week.Title), rows);
+    }
+
+    private static double? RateOrNull(KpiCatalog.Def d, KpiAgg a) => d.Agg == "rate" && a.Den == 0 ? null : d.Agg == "mean" && a.N == 0 ? null : a.Value;
+
+    public async Task<KpiTrends> TrendsAsync(string? hospital, CancellationToken ct)
+    {
+        var h = string.IsNullOrWhiteSpace(hospital) ? await db.Hospitals.AsNoTracking().OrderBy(x => x.SortOrder).FirstAsync(ct) : await HospitalAsync(hospital, ct);
+        var targets = await TargetsAsync(h.Id, ct);
+        var weeks = await StoredAsync(h.Id, ct);
+        return new KpiTrends(Ref(h),
+            KpiCatalog.All.Select(d => new KpiTrendSeries(d.Code, d.Group, d.Name, d.Unit, d.Better, targets.GetValueOrDefault(d.Code).Baseline, targets.GetValueOrDefault(d.Code).Target)).ToList(),
+            weeks.Select(w => new KpiTrendWeek(w.Week.Id, w.Week.Title, w.Week.WeekStart.ToString("yyyy-MM-dd"), w.Kpis)).ToList());
     }
 
     /// <summary>
-    /// Save any of the four settings lists (a null list is left as it is), then recalculate every week. Rules are kept in
-    /// the order given: the first rule that matches a remark wins.
+    /// Every hospital side by side for one reporting week (the latest when none is given), with the group total: the
+    /// hospitals' figures added up (Σ numerators ÷ Σ denominators, not an average of rates), each against its previous week.
     /// </summary>
-    public async Task<KpiSettings> SaveSettingsAsync(List<string>? clinics, List<KpiTargetDto>? targets, List<KpiSurgeonDto>? surgeons,
-        List<KpiRuleDto>? rules, CancellationToken ct)
+    public async Task<KpiGroup> GroupAsync(DateTime? weekStart, CancellationToken ct)
     {
-        var names = clinics?.Select(c => c?.Trim() ?? "").Where(c => c != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (names is { Count: 0 }) throw AppError.Invalid("Keep at least one surgical clinic in the list.");
-        if (names?.Any(n => n.Length > 200) == true) throw AppError.Invalid("A clinic name can be at most 200 characters.");
+        var hospitals = await db.Hospitals.AsNoTracking().OrderBy(h => h.SortOrder).ToListAsync(ct);
+        var all = await StoredAsync(null, ct);
+        var starts = all.Select(s => s.Week.WeekStart.Date).Distinct().OrderDescending().ToList();
+        var start = weekStart is { } ws ? KpiCalculator.Sunday(ws) : starts.FirstOrDefault();
+        var groupTargets = await TargetsAsync(null, ct);
+        var hospitalTargets = new Dictionary<Guid, IReadOnlyDictionary<string, (double? Baseline, double? Target)>>();
+        foreach (var h in hospitals) hospitalTargets[h.Id] = await TargetsAsync(h.Id, ct);
+        if (starts.Count == 0) return new KpiGroup(null, null, [], hospitals.Select(h => new KpiGroupHospital(h.Slug, h.Name, null, null, null)).ToList(), []);
+
+        var mine = hospitals.ToDictionary(h => h.Id, h => all.FirstOrDefault(s => s.Week.HospitalId == h.Id && s.Week.WeekStart.Date == start));
+        var prev = hospitals.ToDictionary(h => h.Id, h => all.Where(s => s.Week.HospitalId == h.Id && s.Week.WeekStart.Date < start).LastOrDefault());
+        string StatusOf(KpiCatalog.Def d, double? v, double? target) =>
+            v is null ? "nodata" : target is null || d.Better == "none" ? "none" : (d.Better == "higher" ? v >= target : v <= target) ? "on" : "off";
+        int? Basis(KpiCatalog.Def d, KpiAgg? a) => a is null ? null : d.Agg switch { "rate" => (int)a.Den, "mean" => a.N, "median" => a.Samples?.Length ?? 0, _ => (int)a.Sum };
+
+        var rows = KpiCatalog.All.Select(d =>
+        {
+            var cells = new Dictionary<string, KpiGroupCell>();
+            foreach (var h in hospitals)
+            {
+                var m = mine[h.Id];
+                var v = m?.Kpis.GetValueOrDefault(d.Code);
+                var p = m is null ? null : prev[h.Id]?.Kpis.GetValueOrDefault(d.Code);
+                double? change = v is { } a && p is { } b ? a - b : null;
+                cells[h.Slug] = new KpiGroupCell(m?.Week.Id, v, p, change, Direction(d.Better, change), StatusOf(d, v, hospitalTargets[h.Id].GetValueOrDefault(d.Code).Target),
+                    Basis(d, m?.Aggs.GetValueOrDefault(d.Code)));
+            }
+            var totalAgg = KpiAgg.Combine(d.Agg, hospitals.Select(h => mine[h.Id]?.Aggs.GetValueOrDefault(d.Code)));
+            var prevAgg = KpiAgg.Combine(d.Agg, hospitals.Where(h => mine[h.Id] is not null).Select(h => prev[h.Id]?.Aggs.GetValueOrDefault(d.Code)));
+            var tv = RateOrNull(d, totalAgg);
+            var pv = hospitals.Any(h => mine[h.Id] is not null && prev[h.Id] is not null) ? RateOrNull(d, prevAgg) : null;
+            if (d.Code == "C14" && totalAgg.N == 0) tv = null;
+            double? tchange = tv is { } x && pv is { } y ? x - y : null;
+            var target = groupTargets.GetValueOrDefault(d.Code).Target;
+            var ranked = cells.Where(c => c.Value.Value.HasValue).ToList();
+            string? best = null, worst = null;
+            if (ranked.Count >= 2 && d.Better != "none")
+            {
+                var ordered = (d.Better == "higher" ? ranked.OrderByDescending(c => c.Value.Value) : ranked.OrderBy(c => c.Value.Value)).ToList();
+                if (ordered[0].Value.Value != ordered[^1].Value.Value) { best = ordered[0].Key; worst = ordered[^1].Key; }
+            }
+            return new KpiGroupRow(d.Code, d.Group, d.Name, d.Unit, d.Better, target, cells,
+                new KpiGroupCell(null, tv, pv, tchange, Direction(d.Better, tchange), StatusOf(d, tv, target), Basis(d, totalAgg)), best, worst, d.Method, d.Source);
+        }).ToList();
+        return new KpiGroup(start.ToString("yyyy-MM-dd"), start.AddDays(6).ToString("yyyy-MM-dd"), starts.Select(s => s.ToString("yyyy-MM-dd")).ToList(),
+            hospitals.Select(h => new KpiGroupHospital(h.Slug, h.Name, mine[h.Id]?.Week.Id, mine[h.Id]?.Week.Title, mine[h.Id]?.Status)).ToList(), rows);
+    }
+
+    // ── Settings ─────────────────────────────────────────────────────────────
+
+    /// <summary>The settings, with the targets and roster of one hospital (or the group's targets and the first hospital's roster when none is named).</summary>
+    public async Task<KpiSettings> SettingsAsync(string? hospital, CancellationToken ct)
+    {
+        Hospital? h = string.IsNullOrWhiteSpace(hospital) ? null : await HospitalAsync(hospital, ct);
+        var clinics = await db.KpiClinics.AsNoTracking().OrderBy(c => c.SortOrder).ToListAsync(ct);
+        var rows = await db.KpiTargets.AsNoTracking().ToListAsync(ct);
+        var group = rows.Where(t => t.HospitalId == null).GroupBy(t => t.Code).ToDictionary(g => g.Key, g => g.First());
+        var own = h is null ? [] : rows.Where(t => t.HospitalId == h.Id).GroupBy(t => t.Code).ToDictionary(g => g.Key, g => g.First());
+        var rosterOf = h?.Id ?? await db.Hospitals.OrderBy(x => x.SortOrder).Select(x => x.Id).FirstAsync(ct);
+        var surgeons = await db.KpiSurgeons.AsNoTracking().Where(s => s.HospitalId == rosterOf).OrderBy(s => s.SortOrder).ToListAsync(ct);
+        var rules = await db.KpiRejectionRules.AsNoTracking().OrderBy(r => r.SortOrder).Select(r => new KpiRuleDto(r.Phrase, r.Category)).ToListAsync(ct);
+        return new KpiSettings(h?.Slug,
+            clinics.Where(c => c.List == "A").Select(c => c.Name).ToList(), clinics.Where(c => c.List == "B").Select(c => c.Name).ToList(),
+            KpiCatalog.All.Select(d =>
+            {
+                var g = group.GetValueOrDefault(d.Code);
+                if (h is null) return new KpiTargetDto(d.Code, d.Group, d.Name, d.Unit, d.Better, g?.Baseline, g?.Target);
+                var o = own.GetValueOrDefault(d.Code);
+                return new KpiTargetDto(d.Code, d.Group, d.Name, d.Unit, d.Better, o?.Baseline, o?.Target, g?.Baseline, g?.Target);
+            }).ToList(),
+            surgeons.Select(s => new KpiSurgeonDto(s.Id, s.DisplayName, s.ReportName, s.EmployeeNo, s.Specialty)).ToList(),
+            rules);
+    }
+
+    /// <summary>
+    /// Save any of the settings lists (a null list is left as it is), then recalculate. Targets are the group's when no
+    /// hospital is named, else that hospital's overrides (blank = the group's applies). The roster is the hospital's.
+    /// <paramref name="clinics"/> sets both lists at once (the WDS workbook import).
+    /// </summary>
+    public async Task<KpiSettings> SaveSettingsAsync(string? hospital, List<string>? clinicsA, List<string>? clinicsB, List<string>? clinics,
+        List<KpiTargetDto>? targets, List<KpiSurgeonDto>? surgeons, List<KpiRuleDto>? rules, CancellationToken ct)
+    {
+        Hospital? h = string.IsNullOrWhiteSpace(hospital) ? null : await HospitalAsync(hospital, ct);
+        List<string>? Names(List<string>? list, string which)
+        {
+            var names = list?.Select(c => c?.Trim() ?? "").Where(c => c != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (names is { Count: 0 }) throw AppError.Invalid($"Keep at least one clinic in {which}.");
+            if (names?.Any(n => n.Length > 200) == true) throw AppError.Invalid("A clinic name can be at most 200 characters.");
+            return names;
+        }
+        var a = Names(clinicsA ?? clinics, "list A");
+        var b = Names(clinicsB ?? clinics, "list B");
         var ruleList = rules?.Select(r => new KpiRuleDto(r.Phrase?.Trim() ?? "", r.Category?.Trim() ?? "")).Where(r => r.Phrase != "").ToList();
         if (ruleList is not null)
         {
@@ -279,31 +484,34 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             DisplayName = s.DisplayName?.Trim() ?? "", ReportName = Blank(s.ReportName), EmployeeNo = Blank(s.EmployeeNo), Specialty = Blank(s.Specialty),
         }).ToList();
         if (surgeonList?.Any(s => s.DisplayName == "") == true) throw AppError.Invalid("Every surgeon needs a name.");
+        var rosterOf = h?.Id ?? await db.Hospitals.OrderBy(x => x.SortOrder).Select(x => x.Id).FirstAsync(ct);
 
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
-            if (names is not null)
+            foreach (var (list, names) in new[] { ("A", a), ("B", b) })
             {
-                await db.KpiClinics.ExecuteDeleteAsync(ct);
-                db.KpiClinics.AddRange(names.Select((n, i) => new KpiClinic { Id = Guid.NewGuid(), Name = n, SortOrder = i + 1 }));
+                if (names is null) continue;
+                await db.KpiClinics.Where(c => c.List == list).ExecuteDeleteAsync(ct);
+                db.KpiClinics.AddRange(names.Select((n, i) => new KpiClinic { Id = Guid.NewGuid(), List = list, Name = n, SortOrder = i + 1 }));
             }
             if (targets is not null)
             {
-                var existing = await db.KpiTargets.ToListAsync(ct);
+                var hid = h?.Id;
+                var existing = await db.KpiTargets.Where(t => t.HospitalId == hid).ToListAsync(ct);
                 foreach (var t in targets.Where(t => KpiCatalog.All.Any(d => d.Code == t.Code)))
                 {
                     var row = existing.FirstOrDefault(e => e.Code == t.Code);
-                    if (row is null) db.KpiTargets.Add(row = new KpiTarget { Id = Guid.NewGuid(), Code = t.Code });
+                    if (row is null) db.KpiTargets.Add(row = new KpiTarget { Id = Guid.NewGuid(), Code = t.Code, HospitalId = hid });
                     row.Baseline = t.Baseline;
                     row.Target = t.Target;
                 }
             }
             if (surgeonList is not null)
             {
-                await db.KpiSurgeons.ExecuteDeleteAsync(ct);
+                await db.KpiSurgeons.Where(s => s.HospitalId == rosterOf).ExecuteDeleteAsync(ct);
                 db.KpiSurgeons.AddRange(surgeonList.Select((s, i) => new KpiSurgeon
                 {
-                    Id = Guid.NewGuid(), DisplayName = s.DisplayName, ReportName = s.ReportName, EmployeeNo = s.EmployeeNo, Specialty = s.Specialty, SortOrder = i + 1,
+                    Id = Guid.NewGuid(), HospitalId = rosterOf, DisplayName = s.DisplayName, ReportName = s.ReportName, EmployeeNo = s.EmployeeNo, Specialty = s.Specialty, SortOrder = i + 1,
                 }));
             }
             if (ruleList is not null)
@@ -315,27 +523,30 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             await tx.CommitAsync(ct);
         }
         db.ChangeTracker.Clear();
-        await RecalculateAllAsync(ct);
-        return await SettingsAsync(ct);
+        if (h is not null && a is null && b is null && ruleList is null) await RecalculateHospitalAsync(h.Id, ct);
+        else await RecalculateAllAsync(ct);
+        return await SettingsAsync(h?.Slug, ct);
     }
 
     /// <summary>Read the settings a WDS workbook holds, to preview against the current ones. Nothing is saved.</summary>
     public async Task<SettingsImportPreview> PreviewImportAsync(string fileName, Stream content, CancellationToken ct)
     {
         var (f, _) = await BufferAsync(new KpiUpload("settings", fileName, content), ct);
-        var rules = (await ConfigAsync(ct)).RejectionRules;
+        var rules = await db.KpiRejectionRules.AsNoTracking().OrderBy(r => r.SortOrder).Select(r => new KpiRuleDto(r.Phrase, r.Category)).ToListAsync(ct);
         return SettingsImport.Read(fileName, f.Content, rules);
     }
 
-    /// <summary>First start: fill the settings from defaults.json when the database has none.</summary>
+    /// <summary>First start: fill the settings from defaults.json when the database has none. The roster goes to the first hospital.</summary>
     public async Task SeedAsync(CancellationToken ct)
     {
         if (await db.KpiClinics.AnyAsync(ct) || await db.KpiTargets.AnyAsync(ct)) return;
         var d = Defaults.Load();
-        db.KpiClinics.AddRange(d.Clinics.Select((c, i) => new KpiClinic { Id = Guid.NewGuid(), Name = c, SortOrder = i + 1 }));
+        var first = await db.Hospitals.OrderBy(h => h.SortOrder).Select(h => h.Id).FirstAsync(ct);
+        db.KpiClinics.AddRange((d.ClinicsA ?? d.Clinics ?? []).Select((c, i) => new KpiClinic { Id = Guid.NewGuid(), List = "A", Name = c, SortOrder = i + 1 }));
+        db.KpiClinics.AddRange((d.ClinicsB ?? d.Clinics ?? []).Select((c, i) => new KpiClinic { Id = Guid.NewGuid(), List = "B", Name = c, SortOrder = i + 1 }));
         db.KpiSurgeons.AddRange(d.Surgeons.Select((x, i) => new KpiSurgeon
         {
-            Id = Guid.NewGuid(), DisplayName = x.DisplayName, ReportName = x.ReportName, EmployeeNo = x.EmployeeNo, Specialty = x.Specialty, SortOrder = i + 1,
+            Id = Guid.NewGuid(), HospitalId = first, DisplayName = x.DisplayName, ReportName = x.ReportName, EmployeeNo = x.EmployeeNo, Specialty = x.Specialty, SortOrder = i + 1,
         }));
         db.KpiTargets.AddRange(d.Targets.Select(t => new KpiTarget { Id = Guid.NewGuid(), Code = t.Code, Baseline = t.Baseline, Target = t.Target }));
         db.KpiRejectionRules.AddRange((d.RejectionRules ?? []).Select((r, i) => new KpiRejectionRule { Id = Guid.NewGuid(), Phrase = r.Phrase, Category = r.Category, SortOrder = i + 1 }));
@@ -347,42 +558,86 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
 
     public async Task RecalculateAllAsync(CancellationToken ct)
     {
-        foreach (var id in await db.KpiWeeks.Select(w => w.Id).ToListAsync(ct)) await RecalculateAsync(id, ct);
+        foreach (var id in await db.Hospitals.Select(h => h.Id).ToListAsync(ct)) await RecalculateHospitalAsync(id, ct);
     }
 
-    /// <summary>Calculate the week from its stored rows and keep the result (MetricsJson for lists, ResultJson for dashboards).</summary>
-    public async Task<KpiWeekResult> RecalculateAsync(Guid id, CancellationToken ct)
+    /// <summary>On start: recalculate the hospitals with a result from an older version of the calculation.</summary>
+    public async Task RecalculateOutdatedAsync(CancellationToken ct)
     {
-        var week = await db.KpiWeeks.AsNoTracking().FirstAsync(w => w.Id == id, ct);
-        var cfg = await ConfigAsync(ct);
-        var admissions = await db.KpiAdmissionRows.AsNoTracking().Where(r => r.WeekId == id).OrderBy(r => r.RowNo).ToListAsync(ct);
-        var approvals = await db.KpiApprovalRows.AsNoTracking().Where(r => r.WeekId == id).OrderBy(r => r.RowNo).ToListAsync(ct);
-        var cancellations = await db.KpiCancellationRows.AsNoTracking().Where(r => r.WeekId == id).OrderBy(r => r.RowNo).ToListAsync(ct);
-        var result = KpiCalculator.Calculate(week, "", admissions, approvals, cancellations, cfg);
-        var metrics = JsonSerializer.Serialize(new { status = result.Week.Status, kpis = result.Week.Kpis }, Json);
-        var full = JsonSerializer.Serialize(result, Json);
-        await db.KpiWeeks.Where(w => w.Id == id).ExecuteUpdateAsync(s => s.SetProperty(w => w.MetricsJson, metrics).SetProperty(w => w.ResultJson, full), ct);
+        foreach (var id in await db.KpiWeeks.Where(w => w.CalcVersion < KpiCalculator.Version).Select(w => w.HospitalId).Distinct().ToListAsync(ct))
+            await RecalculateHospitalAsync(id, ct);
+    }
+
+    /// <summary>The group's targets, or a hospital's: the group's with the hospital's overrides on top.</summary>
+    private async Task<IReadOnlyDictionary<string, (double? Baseline, double? Target)>> TargetsAsync(Guid? hospitalId, CancellationToken ct)
+    {
+        var rows = await db.KpiTargets.AsNoTracking().ToListAsync(ct);
+        var result = rows.Where(t => t.HospitalId == null).GroupBy(t => t.Code).ToDictionary(g => g.Key, g => (g.First().Baseline, g.First().Target));
+        if (hospitalId is { } hid)
+            foreach (var o in rows.Where(t => t.HospitalId == hid))
+            {
+                var (b, t) = result.GetValueOrDefault(o.Code);
+                result[o.Code] = (o.Baseline ?? b, o.Target ?? t);
+            }
         return result;
     }
 
-    private static (string Status, Dictionary<string, double?> Kpis) Metrics(KpiWeek w)
+    /// <summary>Calculate every week of the hospital from its stored rows and keep the results (MetricsJson for lists, ResultJson for dashboards).</summary>
+    public async Task<Dictionary<Guid, KpiWeekResult>> RecalculateHospitalAsync(Guid hospitalId, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(w.MetricsJson)) return ("", []);
+        var h = await db.Hospitals.AsNoTracking().FirstAsync(x => x.Id == hospitalId, ct);
+        var weeks = await db.KpiWeeks.AsNoTracking().Where(w => w.HospitalId == hospitalId).ToListAsync(ct);
+        var results = new Dictionary<Guid, KpiWeekResult>();
+        if (weeks.Count == 0) return results;
+        var cfg = await ConfigAsync(h, ct);
+        var ids = weeks.Select(w => w.Id).ToList();
+        var startOf = weeks.ToDictionary(w => w.Id, w => w.WeekStart);
+        var pool = (await db.KpiAdmissionRows.AsNoTracking().Where(r => ids.Contains(r.WeekId)).OrderBy(r => r.RowNo).ToListAsync(ct))
+            .Select(r => AdmRow.From(r, startOf[r.WeekId])).ToList();
+        var byWeek = pool.GroupBy(p => p.Row.WeekId).ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var week in weeks)
+        {
+            var approvals = await db.KpiApprovalRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct);
+            var cancellations = await db.KpiCancellationRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct);
+            var entries = Entries(week);
+            var result = KpiCalculator.Calculate(week, byWeek.GetValueOrDefault(week.Id) ?? [], pool, approvals, cancellations, entries, cfg);
+            var metrics = JsonSerializer.Serialize(new
+            {
+                status = result.Week.Status, kpis = result.Week.Kpis,
+                aggs = result.Kpis.ToDictionary(k => k.Code, k => k.Agg),
+            }, Json);
+            var full = JsonSerializer.Serialize(result, Json);
+            await db.KpiWeeks.Where(w => w.Id == week.Id).ExecuteUpdateAsync(s => s.SetProperty(w => w.MetricsJson, metrics).SetProperty(w => w.ResultJson, full)
+                .SetProperty(w => w.CalcVersion, KpiCalculator.Version), ct);
+            results[week.Id] = result;
+        }
+        return results;
+    }
+
+    private static KpiWeekEntries Entries(KpiWeek w) =>
+        string.IsNullOrEmpty(w.EntriesJson) ? new KpiWeekEntries(null, null, null) : JsonSerializer.Deserialize<KpiWeekEntries>(w.EntriesJson, Json) ?? new KpiWeekEntries(null, null, null);
+
+    private static (string Status, Dictionary<string, double?> Kpis, Dictionary<string, KpiAgg> Aggs) Metrics(KpiWeek w)
+    {
+        if (string.IsNullOrEmpty(w.MetricsJson)) return ("", [], []);
         using var doc = JsonDocument.Parse(w.MetricsJson);
         var status = doc.RootElement.TryGetProperty("status", out var s) ? s.GetString() ?? "" : "";
         var kpis = new Dictionary<string, double?>();
         if (doc.RootElement.TryGetProperty("kpis", out var k))
             foreach (var prop in k.EnumerateObject()) kpis[prop.Name] = prop.Value.ValueKind == JsonValueKind.Number ? prop.Value.GetDouble() : null;
-        return (status, kpis);
+        var aggs = doc.RootElement.TryGetProperty("aggs", out var a) ? a.Deserialize<Dictionary<string, KpiAgg>>(Json) ?? [] : [];
+        return (status, kpis, aggs);
     }
 
-    private async Task<KpiCalculator.Config> ConfigAsync(CancellationToken ct)
+    private async Task<KpiCalculator.Config> ConfigAsync(Hospital h, CancellationToken ct)
     {
-        var clinics = await db.KpiClinics.AsNoTracking().OrderBy(c => c.SortOrder).Select(c => c.Name).ToListAsync(ct);
-        var surgeons = await db.KpiSurgeons.AsNoTracking().OrderBy(s => s.SortOrder).ToListAsync(ct);
-        var targets = await db.KpiTargets.AsNoTracking().ToListAsync(ct);
+        var clinics = await db.KpiClinics.AsNoTracking().OrderBy(c => c.SortOrder).ToListAsync(ct);
+        var surgeons = await db.KpiSurgeons.AsNoTracking().Where(s => s.HospitalId == h.Id).OrderBy(s => s.SortOrder).ToListAsync(ct);
         var rules = await db.KpiRejectionRules.AsNoTracking().OrderBy(r => r.SortOrder).Select(r => new KpiRuleDto(r.Phrase, r.Category)).ToListAsync(ct);
-        return new KpiCalculator.Config(clinics, surgeons, targets.ToDictionary(t => t.Code, t => (t.Baseline, t.Target)), rules);
+        TimeSpan? T(string? v) => TimeSpan.TryParseExact(v ?? "", @"hh\:mm", CultureInfo.InvariantCulture, out var t) ? t : null;
+        var dto = Dto(h, 0);
+        return new KpiCalculator.Config(Ref(h), clinics.Where(c => c.List == "A").Select(c => c.Name).ToList(), clinics.Where(c => c.List == "B").Select(c => c.Name).ToList(),
+            surgeons, await TargetsAsync(h.Id, ct), rules, new KpiCalculator.Ops(dto.OrRooms, T(h.SessionStart), T(h.SessionEnd), dto.WorkingDays.ToHashSet()));
     }
 
     // ── Files ────────────────────────────────────────────────────────────────
@@ -475,14 +730,24 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var t = KpiFileReader.FindTable(sheets, ["ApprovalStatus", "ApprovalType"], preferSheet: "All")
             ?? throw new KpiFileException($"{fileName} is not an Approval Desk report: no header row with ApprovalStatus and ApprovalType (use sheet 'All').");
         Require(t, fileName, "Clinic Name");
-        var (no, status, type, date, pid, clinic, doctor, company, remark) = (Getter(t, "ApprovalNo"), Getter(t, "ApprovalStatus"), Getter(t, "ApprovalType"),
-            Getter(t, "ApprovalDate"), Getter(t, "PatientId"), Getter(t, "Clinic Name"), Getter(t, "Doctor Name"), Getter(t, "Company Name"), Getter(t, "Last Remark"));
+        var (no, status, type, date, pid, clinic, doctor, company, remark, req) = (Getter(t, "ApprovalNo"), Getter(t, "ApprovalStatus"), Getter(t, "ApprovalType"),
+            Getter(t, "ApprovalDate"), Getter(t, "PatientId"), Getter(t, "Clinic Name"), Getter(t, "Doctor Name"), Getter(t, "Company Name"), Getter(t, "Last Remark"),
+            Getter(t, "AdmissionRequestNo"));
+        // The report's second sheet, when it has one: the rejection reason Category of each AdmissionRequestNo.
+        var reasons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (KpiFileReader.FindTable(sheets.Where(s => s.Name != t.Sheet).ToList(), ["AdmissionRequestNo", "Category"]) is { } rt)
+        {
+            var (rno, rcat) = (Getter(rt, "AdmissionRequestNo"), Getter(rt, "Category"));
+            foreach (var r in rt.Rows)
+                if (KpiFileReader.Text(rno(r)) is { } k && KpiFileReader.Text(rcat(r)) is { } c && !reasons.ContainsKey(k)) reasons[k] = Cut(c, 200)!;
+        }
         return t.Rows.Select((r, i) => new KpiApprovalRow
         {
             Id = Guid.NewGuid(), RowNo = i + 1,
             ApprovalNo = Cut(KpiFileReader.Text(no(r)), 200), ApprovalStatus = Cut(KpiFileReader.Text(status(r)), 200), ApprovalType = Cut(KpiFileReader.Text(type(r)), 200),
             ApprovalDate = KpiFileReader.Date(date(r)), PatientId = Cut(KpiFileReader.Text(pid(r)), 200), ClinicName = Cut(KpiFileReader.Text(clinic(r)), 200),
             DoctorName = Cut(KpiFileReader.Text(doctor(r)), 200), CompanyName = Cut(KpiFileReader.Text(company(r)), 200), LastRemark = KpiFileReader.Text(remark(r)),
+            ReasonCategory = KpiFileReader.Text(req(r)) is { } k && reasons.TryGetValue(k, out var c) ? c : null,
             RowJson = RowJson(t, r),
         }).ToList();
     }
@@ -549,8 +814,9 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         await db.KpiWeeks.FirstOrDefaultAsync(w => w.Id == id, ct) ?? throw AppError.NotFound("The week");
 }
 
-/// <summary>The settings shipped with the app (Kpi/defaults.json, embedded): used on the first start.</summary>
-public sealed record Defaults(List<string> Clinics, List<Defaults.TargetRow> Targets, List<Defaults.Surgeon> Surgeons, List<KpiRuleDto>? RejectionRules)
+/// <summary>The settings shipped with the app (Kpi/defaults.json, embedded): used on the first start. Clinics fills both lists when ClinicsA / ClinicsB are absent.</summary>
+public sealed record Defaults(List<string>? Clinics, List<string>? ClinicsA, List<string>? ClinicsB, List<Defaults.TargetRow> Targets, List<Defaults.Surgeon> Surgeons,
+    List<KpiRuleDto>? RejectionRules)
 {
     public sealed record TargetRow(string Code, double? Baseline, double? Target);
     public sealed record Surgeon(string DisplayName, string? EmployeeNo, string? Specialty, string? ReportName);

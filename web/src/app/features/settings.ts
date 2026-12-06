@@ -3,19 +3,25 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { Api } from '../core/api';
 import { Auth, toApiError } from '../core/auth';
-import { REJECTION_CATEGORIES, RuleDto, Settings, SurgeonDto, TargetDto, UserDto } from '../core/models';
+import { GROUP_NAMES, HospitalDto, REJECTION_CATEGORIES, RuleDto, Settings, SurgeonDto, TargetDto, UserDto } from '../core/models';
+import { HospitalStore } from '../core/hospital';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { dmy } from '../shared/kpi';
 import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
 
-/** Shared by the four settings pages: load, and save one section (the server recalculates every week). */
+/**
+ * Shared by the settings pages: load, and save one section (the server recalculates the weeks).
+ * scope: the hospital whose targets or roster are shown; null = the group (targets) — clinics and rules are the same for all.
+ */
 abstract class SettingsSection {
   protected api = inject(Api);
   protected ask = inject(Confirm);
   private store = inject(WeekStore);
-  res = apiResource<Settings>(() => 'kpi/settings');
+  hospitals = inject(HospitalStore);
+  scope = signal<string | null>(null);
+  res = apiResource<Settings>(() => 'kpi/settings', () => ({ hospital: this.scope() }));
   busy = signal(false);
   error = signal<string | null>(null);
   notice = signal<string | null>(null);
@@ -23,8 +29,9 @@ abstract class SettingsSection {
 
   constructor() { effect(() => { const s = this.res.value(); if (s) this.fill(s); }); }
 
-  protected async put(body: Partial<Record<'clinics' | 'targets' | 'surgeons' | 'rejectionRules', unknown>>): Promise<void> {
-    await this.call(() => firstValueFrom(this.api.put<Settings>('kpi/settings', body)), 'Saved. Every week was recalculated.');
+  protected async put(body: Partial<Record<'clinicsA' | 'clinicsB' | 'targets' | 'surgeons' | 'rejectionRules', unknown>>): Promise<void> {
+    await this.call(() => firstValueFrom(this.api.put<Settings>('kpi/settings', { ...body, hospital: this.scope() })),
+      this.scope() ? `Saved. ${this.hospitals.list.value()?.find(h => h.slug === this.scope())?.name ?? 'The hospital'}'s weeks were recalculated.` : 'Saved. Every week was recalculated.');
   }
 
   private async call(fn: () => Promise<Settings>, done: string): Promise<void> {
@@ -57,7 +64,20 @@ const STYLES = `
   .icon:disabled { opacity: .35; cursor: default; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
+  .seg button { all: unset; cursor: pointer; padding: 6px 14px; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 `;
+/** The scope buttons: the group (on the targets page) and each hospital. */
+const SCOPE_BAR = `
+  <div class="seg" role="group" aria-label="Scope">
+    @if (groupScope) { <button type="button" [class.on]="scope() === null" (click)="scope.set(null)">Group (all hospitals)</button> }
+    @for (h of hospitals.list.value() ?? []; track h.slug) {
+      <button type="button" [class.on]="scope() === h.slug" (click)="scope.set(h.slug)">{{ h.name }}</button>
+    }
+  </div>`;
 
 function move<T>(list: T[], i: number, by: number): void {
   const j = i + by;
@@ -69,58 +89,68 @@ function move<T>(list: T[], i: number, by: number): void {
   selector: 'v-settings-clinics',
   imports: [FormsModule, ...UI],
   template: `
-    <v-page title="Clinics" purpose="The surgical clinics in scope, for both the admission and the approval files. Rows of other clinics are left out of every KPI.">
+    <v-page title="Clinics" purpose="The surgical clinics in scope, the same for every hospital (ORT001 specification, Rules &amp; Lists). Rows of other clinics are left out of every KPI.">
       <ng-container actions><button class="btn primary" type="button" (click)="add()" [disabled]="busy()">Add clinic</button></ng-container>
       ${BAR}
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         <section class="card">
-          <p class="muted">Spelled as the admission export writes Clinic Name. Approval Desk names such as "3-OB-GYNE" are matched without the number.</p>
+          <div class="seg" role="tablist" aria-label="Clinic list">
+            <button type="button" role="tab" [class.on]="list() === 'A'" [attr.aria-selected]="list() === 'A'" (click)="list.set('A')">List A · admission requests ({{ lists.A.length }})</button>
+            <button type="button" role="tab" [class.on]="list() === 'B'" [attr.aria-selected]="list() === 'B'" (click)="list.set('B')">List B · Approval Desk ({{ lists.B.length }})</button>
+          </div>
+          <p class="muted">@if (list() === 'A') { Spelled as the admission export writes Clinic Name. Used by every KPI from the admission requests. }
+            @else { Spelled as the Approval Desk report writes the clinic, e.g. "8-UROLOGY CLINIC"; the number in front is ignored when matching. Used by A2, D2 and D3. }</p>
           <table class="tg">
             <thead><tr><th class="n">#</th><th>Clinic</th><th class="act">Actions</th></tr></thead>
             <tbody>
-              @for (c of clinics; track c.key; let i = $index, first = $first, last = $last) {
+              @for (c of lists[list()]; track c.key; let i = $index, first = $first, last = $last) {
                 <tr [class.new]="c.added">
                   <td class="n faint">{{ i + 1 }}</td>
                   <td><input [id]="'clinic-' + c.key" [(ngModel)]="c.name" maxlength="200" placeholder="Clinic name as in the export" [attr.aria-label]="'Clinic ' + (i + 1)" /></td>
                   <td class="act">
-                    <button class="icon" type="button" (click)="move(clinics, i, -1)" [disabled]="first" title="Move up" [attr.aria-label]="'Move clinic ' + (i + 1) + ' up'">↑</button>
-                    <button class="icon" type="button" (click)="move(clinics, i, 1)" [disabled]="last" title="Move down" [attr.aria-label]="'Move clinic ' + (i + 1) + ' down'">↓</button>
+                    <button class="icon" type="button" (click)="move(lists[list()], i, -1)" [disabled]="first" title="Move up" [attr.aria-label]="'Move clinic ' + (i + 1) + ' up'">↑</button>
+                    <button class="icon" type="button" (click)="move(lists[list()], i, 1)" [disabled]="last" title="Move down" [attr.aria-label]="'Move clinic ' + (i + 1) + ' down'">↓</button>
                     <button class="icon" type="button" (click)="removeClinic(i)" title="Delete" [attr.aria-label]="'Delete clinic ' + (i + 1)">✕</button>
                   </td>
                 </tr>
               } @empty { <tr><td colspan="3" class="faint">No clinics. Add at least one.</td></tr> }
             </tbody>
           </table>
-          <div class="row"><button class="btn" type="button" (click)="add()">Add clinic</button>${ACTIONS}<span class="faint">{{ count() }} clinics · changes apply when you save</span></div>
+          <div class="row"><button class="btn" type="button" (click)="add()">Add clinic</button>${ACTIONS}<span class="faint">Saves both lists · changes apply to every hospital when you save</span></div>
         </section>
       </v-state>
     </v-page>
   `,
-  styles: STYLES + ` tr.new td { background: var(--accent-soft); }`,
+  styles: STYLES + ` tr.new td { background: var(--accent-soft); } .seg { margin-bottom: 10px; }`,
 })
 export class ClinicsPage extends SettingsSection {
-  clinics: { key: number; name: string; added?: boolean }[] = [];
+  list = signal<'A' | 'B'>('A');
+  lists: Record<'A' | 'B', { key: number; name: string; added?: boolean }[]> = { A: [], B: [] };
   private next = 0;
   move = move;
-  protected fill(s: Settings): void { this.clinics = s.clinics.map(name => ({ key: this.next++, name })); }
+  protected fill(s: Settings): void {
+    this.lists = { A: s.clinicsA.map(name => ({ key: this.next++, name })), B: s.clinicsB.map(name => ({ key: this.next++, name })) };
+  }
   /** A blank row goes without asking. */
   async removeClinic(i: number): Promise<void> {
-    const name = this.clinics[i].name.trim();
-    if (name && !await this.ask.ask({ title: `Delete the clinic ${name}?`, message: 'Its requests are no longer counted under this clinic. The change takes effect when you press Save.', ok: 'Delete', danger: true })) return;
-    this.clinics.splice(i, 1);
+    const rows = this.lists[this.list()], name = rows[i].name.trim();
+    if (name && !await this.ask.ask({ title: `Delete the clinic ${name} from list ${this.list()}?`, message: 'Its rows are no longer counted. The change takes effect when you press Save.', ok: 'Delete', danger: true })) return;
+    rows.splice(i, 1);
   }
-  count(): number { return this.list().length; }
-  private list(): string[] { return this.clinics.map(c => c.name.trim()).filter(Boolean); }
+  private names(l: 'A' | 'B'): string[] { return this.lists[l].map(c => c.name.trim()).filter(Boolean); }
   add(): void {
     const c = { key: this.next++, name: '', added: true };
-    this.clinics.push(c);
+    this.lists[this.list()].push(c);
     setTimeout(() => { const el = document.getElementById('clinic-' + c.key); el?.scrollIntoView({ block: 'center' }); el?.focus(); });
   }
   save(): Promise<void> {
-    const seen = new Set<string>();
-    const dup = this.list().find(n => { const k = n.toUpperCase(); if (seen.has(k)) return true; seen.add(k); return false; });
-    if (dup) { this.error.set(`"${dup}" is in the list twice.`); return Promise.resolve(); }
-    return this.put({ clinics: this.list() });
+    for (const l of ['A', 'B'] as const) {
+      const seen = new Set<string>();
+      const dup = this.names(l).find(n => { const k = n.toUpperCase(); if (seen.has(k)) return true; seen.add(k); return false; });
+      if (dup) { this.error.set(`List ${l}: "${dup}" is in the list twice.`); this.list.set(l); return Promise.resolve(); }
+      if (!this.names(l).length) { this.error.set(`Keep at least one clinic in list ${l}.`); this.list.set(l); return Promise.resolve(); }
+    }
+    return this.put({ clinicsA: this.names('A'), clinicsB: this.names('B') });
   }
 }
 
@@ -128,32 +158,69 @@ export class ClinicsPage extends SettingsSection {
   selector: 'v-settings-targets',
   imports: [FormsModule, ...UI],
   template: `
-    <v-page title="Baselines and targets" purpose="Each KPI's baseline (Rayyan H1 2026) and target: the KPI cards and trends compare the week with them.">
+    <v-page title="Baselines and targets" purpose="Set once for the group; a hospital may override any value. Blank on a hospital = the group's value applies.">
+      <ng-container actions>${SCOPE_BAR}</ng-container>
       ${BAR}
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         <section class="card">
+          <p class="muted">@if (scope()) { <strong>{{ scopeName() }}</strong>: the grey value in each box is the group's, which applies while the box is empty. Type a value only where this hospital differs; it is highlighted and kept as this hospital's own. Clear the box to follow the group again. }
+            @else { The group's baselines and targets: every hospital uses them unless it overrides one. }</p>
           <table class="tg">
             <thead><tr><th>KPI</th><th>Baseline</th><th>Target</th></tr></thead>
-            <tbody>
-              @for (t of targets; track t.code) {
-                <tr>
-                  <td>{{ t.code.replace('K', '') }}. {{ t.name }} <span class="faint">({{ t.unit === '%' ? '%' : 'days' }}, {{ t.better }} is better)</span></td>
-                  <td><input type="number" step="any" [(ngModel)]="t.baseline" [attr.aria-label]="t.name + ' baseline'" /></td>
-                  <td><input type="number" step="any" [(ngModel)]="t.target" [attr.aria-label]="t.name + ' target'" /></td>
-                </tr>
-              }
-            </tbody>
+            @for (g of groups; track g) {
+              <tbody>
+                <tr class="grp"><th colspan="3">{{ groupName(g) }}</th></tr>
+                @for (t of of(g); track t.code) {
+                  <tr>
+                    <td><span class="code">{{ t.code }}</span> {{ t.name }} <span class="faint">({{ unitText(t.unit) }}{{ t.better === 'none' ? ', monitored' : ', ' + t.better + ' is better' }})</span></td>
+                    <td>
+                      <input type="number" step="any" [(ngModel)]="t.baseline" [class.changed]="changed(t.baseline, t.groupBaseline, t.unit)"
+                             [placeholder]="ph(t.groupBaseline, t.unit)" [attr.aria-label]="t.name + ' baseline'" />
+                      @if (changed(t.baseline, t.groupBaseline, t.unit)) { <span class="was">group {{ show(t.groupBaseline, t.unit) }}</span> }
+                    </td>
+                    <td>
+                      <input type="number" step="any" [(ngModel)]="t.target" [class.changed]="changed(t.target, t.groupTarget, t.unit)"
+                             [placeholder]="ph(t.groupTarget, t.unit)" [disabled]="t.better === 'none'" [attr.aria-label]="t.name + ' target'" />
+                      @if (changed(t.target, t.groupTarget, t.unit)) { <span class="was">group {{ show(t.groupTarget, t.unit) }}</span> }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            }
           </table>
-          <p class="faint">Percentages are entered as percent (80 for 80%); lead times in days. Blank means none.</p>
+          <p class="faint">Percentages are entered as percent (80 for 80%); lead times in days; durations in minutes. Blank means none@if (scope()) { (the group's applies)}.</p>
           <div class="row">${ACTIONS}</div>
         </section>
       </v-state>
     </v-page>
   `,
-  styles: STYLES,
+  styles: STYLES + `
+    tr.grp th { padding-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); }
+    input::placeholder { color: var(--text-3); opacity: .8; }
+    input.changed { border-color: var(--warn, #b45309); background: color-mix(in srgb, var(--warn, #b45309) 12%, var(--surface-solid)); font-weight: 600; }
+    .was { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+    .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
+  `,
 })
 export class TargetsPage extends SettingsSection {
+  groupScope = true;
   targets: TargetDto[] = [];
+  groups = ['A', 'B', 'C', 'D'];
+  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  scopeName = () => this.hospitals.list.value()?.find(h => h.slug === this.scope())?.name ?? '';
+  of = (g: string) => this.targets.filter(t => t.group === g);
+  filled = (v: unknown) => v !== null && v !== undefined && String(v) !== '';
+  unitText = (u: string) => u === '%' ? '%' : u;
+  /** For a hospital: the group's value, shown greyed in the empty box. */
+  ph = (v: number | null | undefined, unit: string) => !this.scope() ? '' : v === null || v === undefined ? 'none' : String(this.toInput(v, unit));
+  show = (v: number | null | undefined, unit: string) => v === null || v === undefined ? 'none' : `${this.toInput(v, unit)}${unit === '%' ? '%' : ''}`;
+  /** For a hospital: the box holds a value other than the group's (a blank box follows the group). */
+  changed = (v: number | null | string, group: number | null | undefined, unit: string): boolean => {
+    if (!this.scope() || !this.filled(v)) return false;
+    return this.fromInput(v, unit) !== this.round(group ?? null, unit);
+  };
+  private round(v: number | null, unit: string): number | null { const i = this.toInput(v, unit); return i === null ? null : this.fromInput(i, unit); }
+  /** A hospital's boxes hold only its own overrides; empty boxes show the group's value as a placeholder. */
   protected fill(s: Settings): void {
     this.targets = s.targets.map(t => ({ ...t, baseline: this.toInput(t.baseline, t.unit), target: this.toInput(t.target, t.unit) }));
   }
@@ -162,8 +229,10 @@ export class TargetsPage extends SettingsSection {
     if (v === null || v === undefined || String(v) === '') return null;
     return unit === '%' ? Number(v) / 100 : Number(v);
   }
+  /** A hospital keeps only the values that differ from the group's; the rest follow the group. */
   save(): Promise<void> {
-    return this.put({ targets: this.targets.map(t => ({ ...t, baseline: this.fromInput(t.baseline, t.unit), target: this.fromInput(t.target, t.unit) })) });
+    const own = (v: number | null | string, g: number | null | undefined, unit: string) => this.scope() && !this.changed(v, g, unit) ? null : this.fromInput(v, unit);
+    return this.put({ targets: this.targets.map(t => ({ ...t, baseline: own(t.baseline, t.groupBaseline, t.unit), target: own(t.target, t.groupTarget, t.unit) })) });
   }
 }
 
@@ -177,7 +246,8 @@ export class TargetsPage extends SettingsSection {
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         <section class="card">
           <p class="muted">A rule matches when the remark <strong>contains</strong> its phrase (capitals, extra spaces and invisible characters are ignored).
-            Rules are tried top to bottom: the first match wins. Remarks no rule matches stay uncategorised.</p>
+            Rules are tried top to bottom: the first match wins. Remarks no rule matches are Unclassified.
+            When the Approval Desk export has its rejection reasons sheet (AdmissionRequestNo + Category), that sheet's category is used first.</p>
           <table class="tg">
             <thead><tr><th class="n">#</th><th>Last Remark contains</th><th>Category</th><th class="act">Actions</th></tr></thead>
             <tbody>
@@ -197,7 +267,7 @@ export class TargetsPage extends SettingsSection {
                     <button class="icon" type="button" (click)="removeRule(i)" [attr.aria-label]="'Remove rule ' + (i + 1)" title="Remove">✕</button>
                   </td>
                 </tr>
-              } @empty { <tr><td colspan="4" class="faint">No rules: every rejection stays uncategorised.</td></tr> }
+              } @empty { <tr><td colspan="4" class="faint">No rules: every rejection is Unclassified.</td></tr> }
             </tbody>
           </table>
           <div class="row"><button class="btn" type="button" (click)="add()">Add rule</button>${ACTIONS}</div>
@@ -238,8 +308,8 @@ interface SurgeonForm { index: number | null; displayName: string; reportName: s
   selector: 'v-settings-surgeons',
   imports: [FormsModule, ...UI],
   template: `
-    <v-page title="Surgeon roster" purpose="The surgeons shown in the doctor rankings. &quot;Name in the reports&quot; is how the admission and approval files spell the doctor.">
-      <ng-container actions><button class="btn primary" type="button" (click)="startAdd()" [disabled]="busy() || !!form">Add surgeon</button></ng-container>
+    <v-page title="Surgeon roster" purpose="Each hospital's surgeons, shown in its doctor rankings. &quot;Name in the reports&quot; is how the admission and approval files spell the doctor.">
+      <ng-container actions>${SCOPE_BAR}<button class="btn primary" type="button" (click)="startAdd()" [disabled]="busy() || !!form">Add surgeon</button></ng-container>
       ${BAR}
 
       @if (form; as f) {
@@ -266,7 +336,7 @@ interface SurgeonForm { index: number | null; displayName: string; reportName: s
         <section class="card">
           <div class="tools">
             <input class="search" type="search" [(ngModel)]="query" placeholder="Search name, report name, specialty or employee #" aria-label="Search surgeons" />
-            <span class="faint">{{ query.trim() ? shown().length + ' of ' + surgeons.length : surgeons.length }} surgeons · the order breaks ties in the top and bottom 10 · changes are saved at once</span>
+            <span class="faint">{{ query.trim() ? shown().length + ' of ' + surgeons.length : surgeons.length }} surgeons · the order breaks ties in the rankings · changes are saved at once</span>
           </div>
           <div style="overflow-x:auto">
             <table class="tg roster">
@@ -315,7 +385,13 @@ interface SurgeonForm { index: number | null; displayName: string; reportName: s
   `,
 })
 export class SurgeonsPage extends SettingsSection {
+  groupScope = false;
   surgeons: SurgeonDto[] = [];
+  constructor() {
+    super();
+    // The roster belongs to a hospital: start on the one chosen in the app.
+    effect(() => { const h = this.hospitals.slug(); if (h && this.scope() === null) this.scope.set(h); });
+  }
   form: SurgeonForm | null = null;
   query = '';
   protected fill(s: Settings): void { this.surgeons = s.surgeons.map(x => ({ ...x })); }
@@ -353,7 +429,7 @@ export class SurgeonsPage extends SettingsSection {
     };
     const list = [...this.surgeons];
     if (f.index === null) list.push(row); else list[f.index] = row;
-    if (await this.saveList(list, f.index === null ? `Added ${name}. Every week was recalculated.` : `Saved ${name}. Every week was recalculated.`)) this.form = null;
+    if (await this.saveList(list, f.index === null ? `Added ${name}. The hospital's weeks were recalculated.` : `Saved ${name}. The hospital's weeks were recalculated.`)) this.form = null;
   }
 
   async moveAt(i: number, by: number): Promise<void> {
@@ -367,7 +443,7 @@ export class SurgeonsPage extends SettingsSection {
   async remove(i: number): Promise<void> {
     const s = this.surgeons[i];
     if (!await this.ask.ask({ title: `Delete ${s.displayName}?`, message: 'They are taken off the surgeon roster and no longer appear in the doctor rankings. Every week is recalculated.', ok: 'Delete', danger: true })) return;
-    if (await this.saveList(this.surgeons.filter((_, j) => j !== i), `Deleted ${s.displayName}. Every week was recalculated.`)) {
+    if (await this.saveList(this.surgeons.filter((_, j) => j !== i), `Deleted ${s.displayName}. The hospital's weeks were recalculated.`)) {
       if (this.form?.index === i) this.form = null;
       else if (this.form?.index != null && this.form.index > i) this.form.index--;
     }
@@ -513,3 +589,102 @@ export class UsersPage {
     finally { this.busy.set(false); }
   }
 }
+
+interface HospitalForm { slug: string; name: string; rooms: string; start: string; end: string; days: boolean[]; }
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** The three hospitals: their names and OR sessions (rooms × session hours × working days = the staffed time of C13 OR utilisation). */
+@Component({
+  selector: 'v-settings-hospitals',
+  imports: [FormsModule, ...UI],
+  template: `
+    <v-page title="Hospitals" purpose="Each hospital has its own weeks and dashboards; the KPIs and their rules are the same for all. The OR sessions here give OR utilisation (C13).">
+      @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
+      @if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }
+      <v-state [loading]="store.list.isLoading() && !store.list.value()" [error]="store.list.error()">
+        <div class="grid two">
+          @for (f of forms; track f.slug) {
+            <section class="card">
+              <form (submit)="save($event, f)">
+                <h2>{{ f.name || f.slug }} <span class="faint">· {{ weeks(f.slug) }} week(s)</span></h2>
+                <div class="fields">
+                  <label>Name <input [name]="f.slug + '-n'" [(ngModel)]="f.name" maxlength="100" required /></label>
+                  <label class="wide">OR rooms <input [name]="f.slug + '-r'" [(ngModel)]="f.rooms" placeholder="e.g. OR 1, OR 2, OR 3, OR 4" />
+                    <span class="faint">Separated by commas, as the admissions file names them (Room Name). Rooms not listed still count in every other KPI.</span></label>
+                  <label>Session start <input type="time" [name]="f.slug + '-s'" [(ngModel)]="f.start" /></label>
+                  <label>Session end <input type="time" [name]="f.slug + '-e'" [(ngModel)]="f.end" /></label>
+                </div>
+                <fieldset class="days">
+                  <legend>Working days</legend>
+                  @for (d of DAYS; track d; let i = $index) {
+                    <label><input type="checkbox" [name]="f.slug + '-d' + i" [(ngModel)]="f.days[i]" /> {{ d }}</label>
+                  }
+                </fieldset>
+                <p class="faint">Staffed time per week: {{ staffed(f) }}</p>
+                <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save ' + (f.name || 'hospital') }}</button>
+              </form>
+            </section>
+          }
+        </div>
+      </v-state>
+    </v-page>
+  `,
+  styles: `
+    form { display: grid; gap: 12px; justify-items: start; }
+    form h2 { margin: 0; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; width: 100%; }
+    .fields label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+    .fields label span { font-weight: 400; font-size: 12px; }
+    .fields .wide { grid-column: 1 / -1; }
+    .fields input { width: 100%; box-sizing: border-box; }
+    .days { display: flex; gap: 12px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; margin: 0; }
+    .days legend { font-size: 13px; font-weight: 600; padding: 0 4px; color: var(--text-2); }
+    .days label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+    form > p { margin: 0; }
+  `,
+})
+export class HospitalsPage {
+  private api = inject(Api);
+  store = inject(HospitalStore);
+  private weeksStore = inject(WeekStore);
+  DAYS = DAYS;
+  forms: HospitalForm[] = [];
+  busy = signal(false);
+  error = signal<string | null>(null);
+  notice = signal<string | null>(null);
+
+  constructor() {
+    this.store.refresh();
+    effect(() => { const l = this.store.list.value(); if (l) this.forms = l.map(h => this.form(h)); });
+  }
+
+  private form(h: HospitalDto): HospitalForm {
+    return { slug: h.slug, name: h.name, rooms: h.orRooms.join(', '), start: h.sessionStart ?? '', end: h.sessionEnd ?? '', days: DAYS.map((_, i) => h.workingDays.includes(i)) };
+  }
+  weeks(slug: string): number { return this.store.list.value()?.find(h => h.slug === slug)?.weeks ?? 0; }
+  private rooms(f: HospitalForm): string[] { return f.rooms.split(',').map(r => r.trim()).filter(Boolean); }
+  staffed(f: HospitalForm): string {
+    const rooms = this.rooms(f).length, days = f.days.filter(Boolean).length;
+    if (!rooms || !f.start || !f.end || !days) return 'not set — OR utilisation shows no data.';
+    const [sh, sm] = f.start.split(':').map(Number), [eh, em] = f.end.split(':').map(Number);
+    const mins = (eh * 60 + em) - (sh * 60 + sm);
+    if (mins <= 0) return 'the session must end after it starts.';
+    return `${rooms} room(s) × ${formatHours(mins)} × ${days} day(s) = ${(rooms * mins * days).toLocaleString()} minutes`;
+  }
+
+  async save(e: Event, f: HospitalForm): Promise<void> {
+    e.preventDefault();
+    this.busy.set(true); this.error.set(null); this.notice.set(null);
+    try {
+      const h = await firstValueFrom(this.api.put<HospitalDto>(`hospitals/${f.slug}`, {
+        name: f.name, orRooms: this.rooms(f), sessionStart: f.start || null, sessionEnd: f.end || null,
+        workingDays: f.days.map((on, i) => on ? i : -1).filter(i => i >= 0),
+      }));
+      this.notice.set(`Saved ${h.name}. Its weeks were recalculated.`);
+      this.store.refresh(); this.weeksStore.refresh();
+    } catch (err) { this.error.set(toApiError(err).message); }
+    finally { this.busy.set(false); }
+  }
+}
+
+function formatHours(mins: number): string { const h = Math.floor(mins / 60), m = mins % 60; return m ? `${h} h ${m} min` : `${h} h`; }

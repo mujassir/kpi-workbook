@@ -7,9 +7,14 @@ node_modules/
 web/dist/
 web/.angular/
 src/KpiWorkbook.Api/wwwroot/
-# Runtime data: the SQLite file and uploaded files hold patient data. Never commit.
-data/
-**/data/
+# Runtime data: the SQLite file, uploaded files and sign-in keys hold patient data. Never commit.
+# Named precisely: macOS ignores case, so a plain "data/" rule also hid the source folder src/KpiWorkbook.Api/Data/.
+/data/
+*.db
+*.db-shm
+*.db-wal
+**/uploads/
+**/keys/
 # Reference-week input files for the tests hold patient data. Kept outside the repo.
 tests/reference-inputs/
 publish/

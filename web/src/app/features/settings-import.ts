@@ -6,6 +6,7 @@ import { Api } from '../core/api';
 import { toApiError } from '../core/auth';
 import { Settings, SurgeonDto, TargetDto } from '../core/models';
 import { apiResource } from '../core/resource';
+import { HospitalStore } from '../core/hospital';
 import { WeekStore } from '../core/week';
 import { KpiDrop, kpiText } from '../shared/kpi';
 import { Confirm } from '../shared/confirm';
@@ -34,7 +35,7 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
   selector: 'v-settings-import',
   imports: [FormsModule, RouterLink, KpiDrop, ...UI],
   template: `
-    <v-page title="Import from the WDS workbook" purpose="Load the clinics, the surgeon roster and the baselines and targets from a WDS weekly KPI workbook (ORT002_….xlsx). Nothing changes until you choose Update.">
+    <v-page title="Import from the WDS workbook" purpose="Load the clinics (list A), a hospital's surgeon roster and the baselines and targets from a WDS weekly KPI workbook (ORT002_….xlsx). Nothing changes until you choose Update.">
       @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }
 
@@ -57,6 +58,16 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
             <button class="btn" type="button" (click)="discard()" [disabled]="busy()">Discard</button>
             <button class="btn primary" type="button" (click)="apply()" [disabled]="busy() || !chosen()">{{ busy() ? 'Updating and recalculating…' : 'Update ' + chosen() + ' section(s)' }}</button>
           </div>
+        </section>
+
+        <section class="card scope">
+          <label>Workbook of <select [ngModel]="hospital()" (ngModelChange)="hospital.set($event)" [disabled]="busy()">
+            @for (h of hospitals.list.value() ?? []; track h.slug) { <option [value]="h.slug">{{ h.name }}</option> }
+          </select><span class="faint">Its surgeon roster goes to this hospital.</span></label>
+          <label>Baselines and targets go to <select [ngModel]="targetsTo()" (ngModelChange)="targetsTo.set($event)" [disabled]="busy()">
+            <option value="group">The group (every hospital)</option>
+            <option value="hospital">{{ hospitalName() }} only (overrides)</option>
+          </select></label>
         </section>
 
         <div class="legend faint"><span class="sw added"></span> in the workbook only (added) <span class="sw removed"></span> current only (removed) <span class="sw changed"></span> changed: current → workbook</div>
@@ -92,7 +103,7 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
               @for (r of targetRows(); track r.code) {
                 @if (!onlyDiff || r.baseChanged || r.targetChanged) {
                   <tr>
-                    <td>{{ r.code.replace('K', '') }}. {{ r.name }}</td>
+                    <td>{{ r.code }} · {{ r.name }}</td>
                     <td [class.old]="r.baseChanged">{{ t(r.cur.baseline, r.unit) }}</td>
                     <td [class.changed]="r.baseChanged">{{ r.imp ? t(r.imp.baseline, r.unit) : 'not in the workbook' }}</td>
                     <td [class.old]="r.targetChanged">{{ t(r.cur.target, r.unit) }}</td>
@@ -157,6 +168,9 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
     </v-page>
   `,
   styles: `
+    .scope { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+    .scope label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+    .scope label span { font-weight: 400; font-size: 12px; }
     .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
     .import-bar { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; position: sticky; top: 64px; z-index: 5; }
     .import-bar .row { margin-top: 0; }
@@ -185,8 +199,13 @@ export class SettingsImportPage {
   private api = inject(Api);
   private ask = inject(Confirm);
   private store = inject(WeekStore);
+  hospitals = inject(HospitalStore);
   private version = signal(0);
-  current = apiResource<Settings>(() => { this.version(); return 'kpi/settings'; });
+  /** The hospital the workbook is of (its roster); targets go to the group or to this hospital. */
+  hospital = signal<string | null>(this.hospitals.slug());
+  targetsTo = signal<'group' | 'hospital'>('group');
+  hospitalName = () => this.hospitals.list.value()?.find(h => h.slug === this.hospital())?.name ?? 'the hospital';
+  current = apiResource<Settings>(() => { this.version(); return this.hospital() ? 'kpi/settings' : null; }, () => ({ hospital: this.hospital() }));
   SFIELDS = SFIELDS;
   file = signal<File | null>(null);
   preview = signal<Preview | null>(null);
@@ -197,7 +216,7 @@ export class SettingsImportPage {
   use = { clinics: false, targets: false, surgeons: false };
 
   clinicRows = computed<ClinicRow[]>(() => {
-    const p = this.preview(), cur = this.current.value()?.clinics ?? [];
+    const p = this.preview(), cur = this.current.value()?.clinicsA ?? [];
     if (!p?.clinics) return [];
     const curSet = new Set(cur.map(norm)), impSet = new Set(p.clinics.map(norm));
     return [
@@ -206,13 +225,16 @@ export class SettingsImportPage {
     ];
   });
   orderChanged = computed(() => {
-    const p = this.preview(), cur = this.current.value()?.clinics ?? [];
+    const p = this.preview(), cur = this.current.value()?.clinicsA ?? [];
     if (!p?.clinics) return false;
     const common = (a: string[], b: string[]) => a.map(norm).filter(x => b.map(norm).includes(x));
     return common(p.clinics, cur).join('|') !== common(cur, p.clinics).join('|');
   });
   targetRows = computed<TargetRow[]>(() => {
-    const p = this.preview(), cur = this.current.value()?.targets ?? [];
+    const p = this.preview(), toGroup = this.targetsTo() === 'group';
+    // The value that applies now: the group's, or the hospital's override (else the group's).
+    const cur = (this.current.value()?.targets ?? []).filter(c => p?.targets.some(t => t.code === c.code))
+      .map(c => toGroup ? { ...c, baseline: c.groupBaseline ?? null, target: c.groupTarget ?? null } : c);
     return cur.map(c => {
       const imp = p?.targets.find(t => t.code === c.code) ?? null;
       return { code: c.code, name: c.name, unit: c.unit, cur: c, imp,
@@ -278,19 +300,33 @@ export class SettingsImportPage {
   async apply(): Promise<void> {
     const p = this.preview(), cur = this.current.value();
     if (!p || !cur) return;
-    const body: Record<string, unknown> = {};
-    if (this.use.clinics && p.clinics) body['clinics'] = p.clinics;
-    if (this.use.targets) body['targets'] = cur.targets.map(c => p.targets.find(t => t.code === c.code) ?? c);
-    if (this.use.surgeons && p.surgeons) body['surgeons'] = p.surgeons;
-    const sections = Object.keys(body).map(k => ({ clinics: 'clinics', targets: 'baselines and targets', surgeons: 'surgeon roster' }[k])).join(', ');
-    if (!await this.ask.ask({ title: 'Replace the settings?', message: `The ${sections} are replaced with the workbook's. Every week is recalculated.`, ok: 'Replace' })) return;
+    const toGroup = this.targetsTo() === 'group';
+    // Targets of the group are saved without a hospital; clinics, roster and hospital overrides with it.
+    const groupBody: Record<string, unknown> = {}, hospitalBody: Record<string, unknown> = { hospital: this.hospital() };
+    if (this.use.clinics && p.clinics) hospitalBody['clinicsA'] = p.clinics;
+    if (this.use.targets) {
+      const rows = cur.targets.map(c => {
+        const imp = p.targets.find(t => t.code === c.code);
+        const now = toGroup ? { ...c, baseline: c.groupBaseline ?? null, target: c.groupTarget ?? null } : c;
+        return imp ? { ...now, baseline: imp.baseline, target: imp.target } : now;
+      });
+      (toGroup ? groupBody : hospitalBody)['targets'] = rows;
+    }
+    if (this.use.surgeons && p.surgeons) hospitalBody['surgeons'] = p.surgeons;
+    const sections = [
+      this.use.clinics && p.clinics ? 'clinics (list A)' : null,
+      this.use.targets ? (toGroup ? "the group's baselines and targets" : `${this.hospitalName()}'s baselines and targets`) : null,
+      this.use.surgeons && p.surgeons ? `${this.hospitalName()}'s surgeon roster` : null,
+    ].filter(Boolean).join(', ');
+    if (!await this.ask.ask({ title: 'Replace the settings?', message: `The ${sections} are replaced with the workbook's. The weeks are recalculated.`, ok: 'Replace' })) return;
     this.busy.set(true); this.error.set(null);
     try {
-      await firstValueFrom(this.api.put<Settings>('kpi/settings', body));
+      if (Object.keys(groupBody).length) await firstValueFrom(this.api.put<Settings>('kpi/settings', groupBody));
+      if (Object.keys(hospitalBody).length > 1) await firstValueFrom(this.api.put<Settings>('kpi/settings', hospitalBody));
       this.preview.set(null); this.file.set(null);
       this.version.update(v => v + 1);
       this.store.refresh();
-      this.notice.set(`Updated the ${sections} from ${p.fileName}. Every week was recalculated.`);
+      this.notice.set(`Updated ${sections} from ${p.fileName}. The weeks were recalculated.`);
     } catch (e) { this.error.set(toApiError(e).message); }
     finally { this.busy.set(false); }
   }
