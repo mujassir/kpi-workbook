@@ -19,3 +19,5 @@ src/KpiWorkbook.Api/wwwroot/
 tests/reference-inputs/
 publish/
 .DS_Store
+# Sample input files hold patient names and IDs. Kept on disk, never committed.
+sample-data/
