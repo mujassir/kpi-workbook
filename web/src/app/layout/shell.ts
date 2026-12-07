@@ -40,7 +40,7 @@ const GROUPS: NavGroup[] = [
     { path: '/settings/targets', label: 'Baselines and targets', icon: 'star' },
     { path: '/settings/rules', label: 'Rejection mapping', icon: 'template' },
     { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
-    { path: '/settings/import', label: 'Import from workbook', icon: 'data-import' },
+    { path: '/settings/import', label: 'Import Setting', icon: 'data-import' },
     { path: '/settings/users', label: 'Users', icon: 'lock' },
   ] },
 ];
@@ -171,7 +171,7 @@ export class Shell {
   chip = chipKind;
   private url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => (e as NavigationEnd).urlAfterRedirects)), { initialValue: this.router.url });
   groups = computed(() => GROUPS.filter(g => !g.admin || this.auth.isAdmin()));
-  hospitalPicker = computed(() => { const u = this.url(); return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?'); });
+  hospitalPicker = computed(() => { const u = this.url(); return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new'); });
   weekPicker = computed(() => { const u = this.url(); return (u.startsWith('/dashboards') && !u.startsWith('/dashboards/trends')) || u.startsWith('/data-checks'); });
   selected = computed(() => this.weeks.weeks.value()?.find(w => w.id === this.weeks.selectedId()) ?? null);
   weekQuery = computed(() => { const id = this.weeks.chosenId(); return id ? { week: id } : {}; });

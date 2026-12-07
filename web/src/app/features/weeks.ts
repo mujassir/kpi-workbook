@@ -1,5 +1,5 @@
 import { HttpEventType } from '@angular/common/http';
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -68,7 +68,7 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
   selector: 'v-new-week',
   imports: [FormsModule, RouterLink, Icon, Download, ...UI],
   template: `
-    <v-page title="Add week" purpose="Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. When the KPIs are ready, download the Excel output or open the dashboards.">
+    <v-page [title]="(hospitals.current()?.name ?? '') + ' · Add week'" purpose="The week is added to the hospital chosen at the top. Drop the week's three files together. Each file is recognised by what is inside it; check the summary, then upload. When the KPIs are ready, download the Excel output or open the dashboards.">
       @if (result(); as r) {
         <section class="card done" aria-live="polite">
           <div class="done-head">
@@ -157,20 +157,17 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
         }
 
         <form class="upload" (submit)="create($event)">
-          <label>Hospital
-            <select name="hospital" [ngModel]="hospitals.slug()" (ngModelChange)="setHospital($event)" [disabled]="busy()">
-              @for (h of hospitals.list.value() ?? []; track h.slug) { <option [value]="h.slug">{{ h.name }}</option> }
-            </select>
-            <span class="faint">The week is added to this hospital's dashboards.</span></label>
           <label class="wide">Title <input name="title" [(ngModel)]="title" maxlength="200" placeholder="e.g. Week 22-28 Nov" required [class.invalid]="!!sameTitle()" />
             @if (sameTitle(); as w) { <span class="clash">A week is already called “{{ w.title }}”. <a [routerLink]="['/weeks', w.id]">Open it</a> or choose another title.</span> }
             @else if (titleAuto()) { <span class="faint">Suggested from the request dates; change it if you like</span> }</label>
-          <label>Week start (Sunday) <input type="date" name="weekStart" [(ngModel)]="weekStart" [class.invalid]="!!sameWeek()" />
+          <label><span class="lt">Week start (Sunday) <em class="opt">Optional</em></span> <input type="date" name="weekStart" [(ngModel)]="weekStart" [class.invalid]="!!sameWeek()" />
             @if (sameWeek(); as w) { <span class="clash">{{ label(w) }} already exists as “{{ w.title }}”. <a [routerLink]="['/weeks', w.id]">Open it</a> to replace its files.</span> }
             @else if (found()?.weekStart && !weekStart) { <span class="faint">Blank = from the request dates: {{ weekText() }}</span> }
             @else { <span class="faint">Blank = from the admission request dates</span> }</label>
-          <label>Cases performed (optional) <input type="number" name="elective" min="0" [(ngModel)]="elective" />
-            <span class="faint">Blank = counted from the admissions file (cases with a Procedure ID in the week). Type the OR census figure only to override it.</span></label>
+          <label><span class="lt">Cases performed <em class="opt">Optional</em></span>
+            <input type="number" name="elective" min="0" [(ngModel)]="elective" placeholder="Auto: from the admissions file" />
+            <span class="hint">Leave blank to count cases with a Procedure ID in the admissions file.</span>
+            <span class="hint">Enter the OR census figure only to override it.</span></label>
           <div class="wide row">
             <button class="btn primary" type="submit" [disabled]="!canUpload()">{{ busy() ? 'Working…' : 'Upload and calculate' }}</button>
             @if (!busy() && !error()) { <span class="faint">{{ readyText() }}</span> }
@@ -233,8 +230,13 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
     .slots li.miss { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
     .notice { margin: 14px 0 0; }
     .upload { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 16px; margin-top: 16px; }
-    .upload label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+    .upload label { display: grid; gap: 4px; align-content: start; font-size: 13px; font-weight: 600; color: var(--text-2); }
     .upload label span { font-weight: 400; font-size: 12px; }
+    .upload label span.lt { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+    .opt { font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; padding: 1px 7px; border-radius: 999px;
+           background: var(--surface-2); border: 1px solid var(--border); color: var(--text-3); }
+    .hint { color: var(--text-3); line-height: 1.4; }
+    .hint + .hint { margin-top: -2px; }
     .upload .wide { grid-column: 1 / -1; }
     .upload .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
     .upload input { max-width: 420px; }
@@ -284,10 +286,11 @@ export class NewWeekPage {
   private store = inject(WeekStore);
   hospitals = inject(HospitalStore);
   headline = (r: KpiWeekResult) => r.kpis.filter(k => k.group === 'A');
-  /** Another hospital: its weeks are the ones to compare against, and the dropped files are checked again. */
-  setHospital(slug: string): void { this.hospitals.choose(slug); setTimeout(() => this.inspect()); }
-  /** Compare against the current list of weeks. */
-  constructor() { this.store.refresh(); }
+  /** Compare against the current list of weeks; when the hospital at the top changes, check the dropped files against its weeks. */
+  constructor() {
+    this.store.refresh();
+    effect(() => { this.hospitals.slug(); untracked(() => { if (this.files().length) void this.inspect(); }); });
+  }
   ACCEPT = ACCEPT; KINDS = KINDS; size = fileSize; label = weekLabel;
 
   files = signal<Dropped[]>([]);
@@ -461,8 +464,10 @@ export class NewWeekPage {
             <h2>Week</h2>
             <form class="edit" (submit)="save($event)">
               <label>Title <input name="t" [(ngModel)]="eTitle" maxlength="200" /></label>
-              <label>Cases performed (optional) <input type="number" min="0" name="e" [(ngModel)]="eElective" [placeholder]="'from the file: ' + r.intraOp.cases" />
-                <span class="faint">Blank = counted from the admissions file ({{ r.intraOp.cases }} this week). Type the OR census figure only to override it; it is the base of the same-day cancellation and no-show rates.</span></label>
+              <label><span class="lt">Cases performed <em class="opt">Optional</em></span>
+                <input type="number" min="0" name="e" [(ngModel)]="eElective" [placeholder]="'Auto: ' + r.intraOp.cases + ' from the admissions file'" />
+                <span class="hint">Leave blank to use the {{ r.intraOp.cases }} cases counted from the admissions file.</span>
+                <span class="hint">Enter the OR census figure only to override it. It is the base of the cancellation and no-show rates.</span></label>
               <label>Week start (Sunday) <input type="date" name="w" [(ngModel)]="eWeek" />
                 <span class="faint">Clear it to follow the admission request dates again.</span></label>
               <div class="row">
@@ -525,6 +530,11 @@ export class NewWeekPage {
     .edit { display: grid; gap: 12px; }
     .edit label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); max-width: 360px; }
     .edit label span { font-weight: 400; font-size: 12px; }
+    .edit label span.lt { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+    .opt { font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; padding: 1px 7px; border-radius: 999px;
+           background: var(--surface-2); border: 1px solid var(--border); color: var(--text-3); }
+    .hint { color: var(--text-3); line-height: 1.4; }
+    .hint + .hint { margin-top: -2px; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; }
     .file { margin-top: 8px; }
     .dl { display: inline-block; font-size: 12px; margin: 4px 0 6px 2px; }
