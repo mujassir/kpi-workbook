@@ -209,7 +209,7 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
                 <p class="muted">In report order.
                   @if (r.insurance.reasonsFromReport) { Categories come from the report's rejection reasons sheet where it lists the request; the others from the }
                   @else { Each category comes from the }
-                  @if (auth.isAdmin()) { <a routerLink="/settings/rules">rejection reason mapping</a> } @else { rejection reason mapping }
+                  @if (auth.isGroupAdmin()) { <a routerLink="/settings/rules">rejection reason mapping</a> } @else { rejection reason mapping }
                   in Settings: the first rule whose phrase the Last Remark contains. No match = Unclassified.
                   {{ categorised(r) }} of {{ r.insurance.rejections }} categorised.</p>
                 <div class="scroll">

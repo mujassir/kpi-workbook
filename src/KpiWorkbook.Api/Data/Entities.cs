@@ -174,6 +174,8 @@ public class AppUser
     public string UserName { get; set; } = "";
     public string DisplayName { get; set; } = "";
     public string Role { get; set; } = "";
+    /// <summary>The hospital the user sees, only it; null = the group (every hospital).</summary>
+    public Guid? HospitalId { get; set; }
     /// <summary>Salted hash (ASP.NET Core password hasher); null until the first-start setup sets it.</summary>
     public string? PasswordHash { get; set; }
     public int FailedAttempts { get; set; }

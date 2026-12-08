@@ -54,11 +54,11 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     };
 });
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(Roles.Admin, p => p.RequireRole(Roles.Admin));
+    .AddPolicy(Roles.GroupAdmin, p => p.RequireRole(Roles.Admin).RequireAssertion(c => string.IsNullOrEmpty(c.User.FindFirstValue(Roles.HospitalClaim))));
 
 var app = builder.Build();
 
-// First start: create the database, the two users (no passwords) and the default settings.
+// First start: create the database, the admin user (no password) and the default settings.
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<KpiDbContext>();

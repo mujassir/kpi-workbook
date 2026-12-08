@@ -21,10 +21,10 @@ import { Col, UI } from '../shared/ui';
   imports: [RouterLink, ...UI],
   template: `
     <v-page [title]="(hospitals.current()?.name ?? '') + ' · Week history'" purpose="Each week is one upload of the three files for the hospital, kept under its title. Open a week to change it, enter what the files lack or replace a file.">
-      <ng-container actions><a class="btn primary" routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add week</a></ng-container>
+      <ng-container actions>@if (auth.canAddWeek()) { <a class="btn primary" routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add week</a> }</ng-container>
       <section class="card">
         <v-state [loading]="store.weeks.isLoading() && !store.weeks.value()" [error]="store.weeks.error()">
-          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" caption="Week history" [empty]="'No week yet for ' + (hospitals.current()?.name ?? 'this hospital') + '. Add the first one with Add week.'" />
+          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" caption="Week history" [empty]="'No week yet for ' + (hospitals.current()?.name ?? 'this hospital') + '.' + (auth.canAddWeek() ? ' Add the first one with Add week.' : '')" />
         </v-state>
       </section>
     </v-page>
@@ -33,6 +33,7 @@ import { Col, UI } from '../shared/ui';
 export class WeeksPage {
   store = inject(WeekStore);
   hospitals = inject(HospitalStore);
+  auth = inject(Auth);
   /** Always show the current list when the page opens. */
   constructor() { this.store.refresh(); }
   cols: Col<KpiWeekSummary>[] = [
@@ -43,6 +44,7 @@ export class WeeksPage {
     { key: 'a2', label: 'Insurance rejection', type: 'text', value: r => kpiText(r.kpis['A2'], '%') },
     { key: 'a6', label: 'Same-day cancellation', type: 'text', value: r => kpiText(r.kpis['A6'], '%') },
     { key: 'rows', label: 'Rows (adm. · approvals · canc.)', value: r => `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows}` },
+    { key: 'createdBy', label: 'Added by', value: r => r.createdBy },
     { key: 'updatedBy', label: 'Last change', value: r => `${dmy(r.updatedAt)} · ${r.updatedBy}` },
   ];
 }
@@ -459,10 +461,12 @@ export class NewWeekPage {
         </ng-container>
         @if (error()) { <p class="notice bad">{{ error() }}@if (errorWeek()) { <a class="open" [routerLink]="['/weeks', errorWeek()]">Open {{ weekTitle(errorWeek()!) }}</a> }</p> }
         @if (saved()) { <p class="notice">Saved. The KPIs were recalculated.</p> }
+        @if (!canEdit(r)) { <p class="notice" role="status">{{ readOnlyWhy(r) }}</p> }
         <div class="grid two">
           <section class="card">
             <h2>Week</h2>
             <form class="edit" (submit)="save($event)">
+              <fieldset class="plain" [disabled]="!canEdit(r)">
               <label>Title <input name="t" [(ngModel)]="eTitle" maxlength="200" /></label>
               <label><span class="lt">Cases performed <em class="opt">Optional</em></span>
                 <input type="number" min="0" name="e" [(ngModel)]="eElective" [placeholder]="'Auto: ' + r.intraOp.cases + ' from the admissions file'" />
@@ -470,17 +474,24 @@ export class NewWeekPage {
                 <span class="hint">Enter the OR census figure only to override it. It is the base of the cancellation and no-show rates.</span></label>
               <label>Week start (Sunday) <input type="date" name="w" [(ngModel)]="eWeek" />
                 <span class="faint">Clear it to follow the admission request dates again.</span></label>
-              <div class="row">
-                <button class="btn primary" type="submit" [disabled]="busy()">Save</button>
-                @if (auth.isAdmin()) { <button class="btn danger" type="button" (click)="remove()" [disabled]="busy()">Delete this week</button> }
-              </div>
+              </fieldset>
+              @if (canEdit(r) || auth.isAdmin()) {
+                <div class="row">
+                  @if (canEdit(r)) { <button class="btn primary" type="submit" [disabled]="busy()">Save</button> }
+                  @if (auth.isAdmin()) { <button class="btn danger" type="button" (click)="remove()" [disabled]="busy()">Delete this week</button> }
+                </div>
+              }
             </form>
           </section>
           <section class="card">
             <h2>Files</h2>
-            <p class="muted">Uploading a file again replaces that file's rows; the KPIs are recalculated.</p>
+            @if (canEdit(r)) { <p class="muted">Uploading a file again replaces that file's rows; the KPIs are recalculated.</p> }
             @for (f of files(r); track f.kind) {
-              <v-kpi-drop class="file" mode="replace" [label]="f.label" [hint]="(f.name ?? 'not uploaded') + ' · ' + f.rows + ' rows'" [disabled]="busy()" (chosen)="replace(f.kind, $event)" />
+              @if (canEdit(r)) {
+                <v-kpi-drop class="file" mode="replace" [label]="f.label" [hint]="(f.name ?? 'not uploaded') + ' · ' + f.rows + ' rows'" [disabled]="busy()" (chosen)="replace(f.kind, $event)" />
+              } @else {
+                <p class="file-ro"><strong>{{ f.label }}</strong> <span class="faint">{{ (f.name ?? 'not uploaded') + ' · ' + f.rows + ' rows' }}</span></p>
+              }
               @if (f.name) { <a class="dl" [href]="API + '/kpi/weeks/' + r.week.id + '/files/' + f.kind">Download {{ f.name }}</a> }
             }
             <p class="faint">Added {{ dmy(r.week.createdAt) }} by {{ r.week.createdBy }} · last change {{ dmy(r.week.updatedAt) }} by {{ r.week.updatedBy }}</p>
@@ -490,6 +501,7 @@ export class NewWeekPage {
           <h2>Entered on the week</h2>
           <p class="muted">What the three files do not hold. Enter it for this hospital's week; the KPIs are recalculated when you save.</p>
           <form (submit)="saveEntries($event)">
+            <fieldset class="plain" [disabled]="!canEdit(r)">
             <div class="ent-grid">
               <fieldset>
                 <legend>OPD consultations per clinic <span class="faint">— for A1 surgical clinic conversion</span></legend>
@@ -509,7 +521,8 @@ export class NewWeekPage {
                   <span class="faint">Weights the hospital in the group average. Blank = the cases performed.</span></label>
               </fieldset>
             </div>
-            <div class="row"><button class="btn primary" type="submit" [disabled]="busy()">Save entries</button></div>
+            </fieldset>
+            @if (canEdit(r)) { <div class="row"><button class="btn primary" type="submit" [disabled]="busy()">Save entries</button></div> }
           </form>
         </section>
         <section class="card output">
@@ -527,6 +540,10 @@ export class NewWeekPage {
     }
   `,
   styles: `
+    /* Wraps a form's fields so one [disabled] makes them read-only; no box of its own. */
+    fieldset.plain { display: contents; }
+    fieldset.plain:disabled input, fieldset.plain:disabled select { background: var(--surface-2); color: var(--text-2); cursor: not-allowed; border-style: dashed; }
+    .file-ro { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); }
     .edit { display: grid; gap: 12px; }
     .edit label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); max-width: 360px; }
     .edit label span { font-weight: 400; font-size: 12px; }
@@ -561,6 +578,11 @@ export class NewWeekPage {
   `,
 })
 export class WeekDetailsPage {
+  /** May the signed-in user change this week? Admins: yes; editors: the weeks they added. The server checks the same. */
+  canEdit = (r: KpiWeekResult) => this.auth.canEditWeek(r.week.createdBy);
+  readOnlyWhy = (r: KpiWeekResult) => this.auth.user()?.role === 'editor'
+    ? `View only: ${r.week.createdBy} added this week. Editors change only the weeks they added.`
+    : 'View only: your role reads the data and changes nothing.';
   private api = inject(Api);
   private ask = inject(Confirm);
   private router = inject(Router);

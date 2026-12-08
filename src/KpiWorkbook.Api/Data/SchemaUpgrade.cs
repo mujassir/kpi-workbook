@@ -31,6 +31,9 @@ public static class SchemaUpgrade
         var newLists = await AddColumn(db, "KpiClinics", "List", "TEXT NOT NULL DEFAULT 'A'", ct);
         await AddColumn(db, "KpiSurgeons", "HospitalId", "TEXT NULL", ct);
         await AddColumn(db, "KpiTargets", "HospitalId", "TEXT NULL", ct);
+        // Users: a hospital (null = the group), and the roles admin / editor / viewer ("office" was the read-and-upload role).
+        await AddColumn(db, "Users", "HospitalId", "TEXT NULL", ct);
+        await Exec(db, """UPDATE "Users" SET "Role" = 'viewer' WHERE "Role" = 'office';""", ct);
         await Exec(db, """
             DROP INDEX IF EXISTS "IX_KpiTargets_Code";
             CREATE INDEX IF NOT EXISTS "IX_KpiTargets_Code_HospitalId" ON "KpiTargets" ("Code", "HospitalId");

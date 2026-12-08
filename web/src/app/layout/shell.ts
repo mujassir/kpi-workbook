@@ -10,11 +10,13 @@ import { Icon } from '../shared/icon';
 import { chipKind, weekLabel } from '../shared/kpi';
 import { Chip } from '../shared/ui';
 
-interface NavItem { path: string; label: string; icon: string; }
-interface NavGroup { label: string; items: NavItem[]; admin?: boolean; }
+/** Who sees an item: group users only, adders of weeks (admins and editors), admins, group admins. Unset = everyone. */
+type Need = 'group' | 'add' | 'admin' | 'groupAdmin';
+interface NavItem { path: string; label: string; icon: string; need?: Need; }
+interface NavGroup { label: string; items: NavItem[]; need?: Need; }
 
 const GROUPS: NavGroup[] = [
-  { label: 'Group', items: [
+  { label: 'Group', need: 'group', items: [
     { path: '/group', label: 'Group overview', icon: 'hospital' },
   ] },
   { label: 'Hospital dashboards', items: [
@@ -31,17 +33,17 @@ const GROUPS: NavGroup[] = [
   ] },
   { label: 'Weekly data', items: [
     { path: '/weeks', label: 'Week history', icon: 'periods' },
-    { path: '/weeks/new', label: 'Add week', icon: 'data-import' },
+    { path: '/weeks/new', label: 'Add week', icon: 'data-import', need: 'add' },
     { path: '/data-checks', label: 'Data checks', icon: 'data-quality' },
   ] },
-  { label: 'Settings', admin: true, items: [
+  { label: 'Settings', need: 'admin', items: [
     { path: '/settings/hospitals', label: 'Hospitals', icon: 'hospital' },
-    { path: '/settings/clinics', label: 'Clinics', icon: 'list' },
+    { path: '/settings/clinics', label: 'Clinics', icon: 'list', need: 'groupAdmin' },
     { path: '/settings/targets', label: 'Baselines and targets', icon: 'star' },
-    { path: '/settings/rules', label: 'Rejection mapping', icon: 'template' },
+    { path: '/settings/rules', label: 'Rejection mapping', icon: 'template', need: 'groupAdmin' },
     { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
-    { path: '/settings/import', label: 'Import Setting', icon: 'data-import' },
-    { path: '/settings/users', label: 'Users', icon: 'lock' },
+    { path: '/settings/import', label: 'Import Setting', icon: 'data-import', need: 'groupAdmin' },
+    { path: '/settings/users', label: 'Users', icon: 'lock', need: 'groupAdmin' },
   ] },
 ];
 
@@ -70,7 +72,7 @@ const GROUPS: NavGroup[] = [
         </div>
         <div class="me">
           <span class="avatar" aria-hidden="true">{{ initials() }}</span>
-          <span class="who"><strong>{{ auth.user()?.displayName }}</strong><small>{{ auth.user()?.userName }} · {{ auth.isAdmin() ? 'all access' : 'no settings' }}</small></span>
+          <span class="who"><strong>{{ auth.user()?.displayName }}</strong><small>{{ auth.user()?.userName }} · {{ auth.accessLabel(hospitals.current()?.name) }}</small></span>
           <button class="icon-btn" type="button" (click)="auth.logout()" aria-label="Sign out" title="Sign out"><v-icon name="logout" /></button>
         </div>
       </nav>
@@ -80,6 +82,17 @@ const GROUPS: NavGroup[] = [
         <header class="ctx">
           <button class="icon-btn menu" type="button" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-label="Menu"><v-icon name="menu" /></button>
           <div class="scope">
+            @if (usersScope()) {
+              <div class="seg" role="group" aria-label="Users of">
+                <button type="button" [class.on]="usersOf() === 'group'" [attr.aria-pressed]="usersOf() === 'group'" (click)="chooseUsers('group')">Group</button>
+                @for (h of hospitals.list.value() ?? []; track h.slug) {
+                  <button type="button" [class.on]="usersOf() === h.slug" [attr.aria-pressed]="usersOf() === h.slug" (click)="chooseUsers(h.slug)">{{ h.name }}</button>
+                }
+              </div>
+            }
+            @if (ownHospital()) {
+              <span class="own" [title]="'You see ' + ownHospital() + ' only'"><v-icon name="hospital" [size]="16" /> {{ ownHospital() }}</span>
+            }
             @if (hospitalPicker()) {
               @if (hospitals.list.value(); as hs) {
                 <div class="seg" role="group" aria-label="Hospital">
@@ -99,7 +112,7 @@ const GROUPS: NavGroup[] = [
                     </select>
                   </label>
                   @if (selected(); as s) { <v-chip [value]="s.status || '—'" [kind]="chip(s.status)" /> }
-                } @else { <span class="faint">No week yet. <a routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add the first week</a>.</span> }
+                } @else { <span class="faint">No week yet.@if (auth.canAddWeek()) { <a routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add the first week</a>.}</span> }
               }
             }
           </div>
@@ -146,6 +159,8 @@ const GROUPS: NavGroup[] = [
     .seg button + button { border-left: 1px solid var(--border); }
     .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
     .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .own { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; color: var(--text); padding: 4px 2px; }
+    .own v-icon { color: var(--accent); }
     .pick select { max-width: min(420px, 70vw); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
     main { padding: 24px 28px 48px; }
     .menu, .scrim { display: none; }
@@ -170,8 +185,28 @@ export class Shell {
   label = weekLabel;
   chip = chipKind;
   private url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => (e as NavigationEnd).urlAfterRedirects)), { initialValue: this.router.url });
-  groups = computed(() => GROUPS.filter(g => !g.admin || this.auth.isAdmin()));
-  hospitalPicker = computed(() => { const u = this.url(); return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new'); });
+  private allowed(need?: Need): boolean {
+    switch (need) {
+      case 'group': return this.auth.isGroup();
+      case 'add': return this.auth.canAddWeek();
+      case 'admin': return this.auth.isAdmin();
+      case 'groupAdmin': return this.auth.isGroupAdmin();
+      default: return true;
+    }
+  }
+  groups = computed(() => GROUPS.filter(g => this.allowed(g.need)).map(g => ({ ...g, items: g.items.filter(i => this.allowed(i.need)) })));
+  /** The hospital tabs: group users only, on the pages that show one hospital. */
+  hospitalPicker = computed(() => {
+    if (!this.auth.isGroup()) return false;
+    const u = this.url();
+    return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new');
+  });
+  /** A hospital user sees their hospital's name in the header instead of tabs. */
+  ownHospital = computed(() => this.auth.hospital() ? this.hospitals.current()?.name ?? '' : '');
+  /** Settings › Users: Group and each hospital, as tabs in the header (?of=group|<slug>). */
+  usersScope = computed(() => this.url().startsWith('/settings/users'));
+  usersOf = computed(() => { this.url(); return (this.router.parseUrl(this.router.url).queryParams['of'] as string | undefined) ?? 'group'; });
+  chooseUsers(of: string): void { void this.router.navigate(['/settings/users'], { queryParams: { of: of === 'group' ? null : of } }); }
   weekPicker = computed(() => { const u = this.url(); return (u.startsWith('/dashboards') && !u.startsWith('/dashboards/trends')) || u.startsWith('/data-checks'); });
   selected = computed(() => this.weeks.weeks.value()?.find(w => w.id === this.weeks.selectedId()) ?? null);
   weekQuery = computed(() => { const id = this.weeks.chosenId(); return id ? { week: id } : {}; });

@@ -1,8 +1,10 @@
-import { Component, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, map } from 'rxjs';
 import { Api } from '../core/api';
-import { Auth, toApiError } from '../core/auth';
+import { Auth, Role, toApiError } from '../core/auth';
 import { GROUP_NAMES, HospitalDto, REJECTION_CATEGORIES, RuleDto, Settings, SurgeonDto, TargetDto, UserDto } from '../core/models';
 import { HospitalStore } from '../core/hospital';
 import { apiResource } from '../core/resource';
@@ -20,7 +22,9 @@ abstract class SettingsSection {
   protected ask = inject(Confirm);
   private store = inject(WeekStore);
   hospitals = inject(HospitalStore);
-  scope = signal<string | null>(null);
+  auth = inject(Auth);
+  /** A hospital admin works on their own hospital only. */
+  scope = signal<string | null>(this.auth.hospital());
   res = apiResource<Settings>(() => 'kpi/settings', () => ({ hospital: this.scope() }));
   busy = signal(false);
   error = signal<string | null>(null);
@@ -72,12 +76,14 @@ const STYLES = `
 `;
 /** The scope buttons: the group (on the targets page) and each hospital. */
 const SCOPE_BAR = `
-  <div class="seg" role="group" aria-label="Scope">
-    @if (groupScope) { <button type="button" [class.on]="scope() === null" (click)="scope.set(null)">Group (all hospitals)</button> }
-    @for (h of hospitals.list.value() ?? []; track h.slug) {
-      <button type="button" [class.on]="scope() === h.slug" (click)="scope.set(h.slug)">{{ h.name }}</button>
-    }
-  </div>`;
+  @if (auth.isGroup()) {
+    <div class="seg" role="group" aria-label="Scope">
+      @if (groupScope) { <button type="button" [class.on]="scope() === null" (click)="scope.set(null)">Group (all hospitals)</button> }
+      @for (h of hospitals.list.value() ?? []; track h.slug) {
+        <button type="button" [class.on]="scope() === h.slug" (click)="scope.set(h.slug)">{{ h.name }}</button>
+      }
+    </div>
+  }`;
 
 function move<T>(list: T[], i: number, by: number): void {
   const j = i + by;
@@ -457,14 +463,22 @@ export class SurgeonsPage extends SettingsSection {
   }
 }
 
-interface UserForm { id: string | null; displayName: string; userName: string; role: string; password: string; }
+interface UserForm { id: string | null; displayName: string; userName: string; role: Role; hospital: string; password: string; }
 
+const ROLE_TEXT: Record<Role, string> = {
+  admin: 'Admin', editor: 'Editor', viewer: 'Viewer',
+};
+
+/**
+ * Settings › Users: the users of the group or of one hospital, chosen with the tabs in the header (?of=<slug>).
+ * Group users see every hospital; a hospital's users see only theirs. Roles: admin, editor (hospitals only), viewer.
+ */
 @Component({
   selector: 'v-settings-users',
   imports: [FormsModule, ...UI],
   template: `
-    <v-page title="Users" purpose="Who can sign in. Admin: everything. Office: the dashboards, and adding and editing weeks; no deleting weeks, no Settings.">
-      <ng-container actions><button class="btn primary" type="button" (click)="startAdd()" [disabled]="!!form">Add user</button></ng-container>
+    <v-page [title]="'Users · ' + scopeName()" [purpose]="purpose()">
+      <ng-container actions><button class="btn primary" type="button" (click)="startAdd()" [disabled]="!!form">Add {{ of() === 'group' ? 'a group user' : 'a user to ' + scopeName() }}</button></ng-container>
       @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }
 
@@ -476,15 +490,20 @@ interface UserForm { id: string | null; displayName: string; userName: string; r
               <label>Full name <input id="u-full" name="full" [(ngModel)]="f.displayName" maxlength="100" required /></label>
               <label>User name <input name="user" [(ngModel)]="f.userName" maxlength="50" autocomplete="off" required />
                 <span class="faint">Letters, digits, dot, dash or underscore</span></label>
-              <label>Access
-                <select name="role" [(ngModel)]="f.role">
-                  <option value="office">Office — dashboards and week data</option>
-                  <option value="admin">Admin — everything, including Settings</option>
+              <label>Sees
+                <select name="hospital" [(ngModel)]="f.hospital" (ngModelChange)="hospitalChanged(f)">
+                  <option value="">Group: every hospital</option>
+                  @for (h of hospitals.list.value() ?? []; track h.slug) { <option [value]="h.slug">{{ h.name }} only</option> }
                 </select></label>
+              <label>Role
+                <select name="role" [(ngModel)]="f.role">
+                  @for (r of roles(f); track r.value) { <option [value]="r.value">{{ r.text }}</option> }
+                </select>
+                <span class="faint">{{ roleHint(f) }}</span></label>
               <label>Password <input name="pw" type="password" [(ngModel)]="f.password" autocomplete="new-password" [required]="!f.id" />
                 <span class="faint">{{ f.id ? 'Leave blank to keep the current password' : 'At least ' + minLength() + ' characters' }}</span></label>
             </div>
-            @if (f.id && isMe(f.id)) { <p class="faint">This is you: after saving, sign in again with the new details.</p> }
+            @if (f.id && isMe(f.id)) { <p class="faint">This is you: after saving, sign in again with the new details. You stay a group admin.</p> }
             <div class="row">
               <button class="btn primary" type="submit" [disabled]="busy()">{{ f.id ? 'Save' : 'Add user' }}</button>
               <button class="btn" type="button" (click)="form = null" [disabled]="busy()">Cancel</button>
@@ -496,13 +515,13 @@ interface UserForm { id: string | null; displayName: string; userName: string; r
       <section class="card">
         <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
           <table class="tg">
-            <thead><tr><th>Full name</th><th>User name</th><th>Access</th><th>Last sign-in</th><th class="act">Actions</th></tr></thead>
+            <thead><tr><th>Full name</th><th>User name</th><th>Role</th><th>Last sign-in</th><th class="act">Actions</th></tr></thead>
             <tbody>
-              @for (u of res.value() ?? []; track u.id) {
+              @for (u of shown(); track u.id) {
                 <tr>
                   <td>{{ u.displayName }} @if (isMe(u.id)) { <span class="faint">(you)</span> }</td>
                   <td class="mono">{{ u.userName }}</td>
-                  <td>{{ u.role === 'admin' ? 'Admin' : 'Office' }}</td>
+                  <td><span class="role" [class]="'role ' + u.role">{{ roleText(u.role) }}</span></td>
                   <td>{{ u.lastSignInAt ? dmy(u.lastSignInAt) : 'never' }}
                     @if (!u.hasPassword) { <span class="warn">· no password yet</span> }
                     @if (locked(u)) { <span class="warn">· locked until {{ u.lockedUntil!.slice(11, 16) }} UTC</span> }</td>
@@ -511,7 +530,7 @@ interface UserForm { id: string | null; displayName: string; userName: string; r
                     <button class="btn sm danger" type="button" (click)="remove(u)" [disabled]="busy() || isMe(u.id)" [title]="isMe(u.id) ? 'You cannot delete yourself' : 'Delete'">Delete</button>
                   </td>
                 </tr>
-              } @empty { <tr><td colspan="5" class="faint">No users.</td></tr> }
+              } @empty { <tr><td colspan="5" class="faint">No {{ of() === 'group' ? 'group users' : 'users for ' + scopeName() }} yet.</td></tr> }
             </tbody>
           </table>
           <p class="faint">Editing a user ends their open sessions. Setting a new password also unlocks a locked user. Forgot every admin password? Stop the app and run it once with <code>--reset-admin</code>.</p>
@@ -529,29 +548,63 @@ interface UserForm { id: string | null; displayName: string; userName: string; r
     .btn.sm { padding: 4px 10px; font-size: 12px; }
     .btn.danger { color: var(--bad); }
     .warn { color: var(--warn, #b45309); font-size: 12px; }
+    .role { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--text-2); }
+    .role.admin { background: var(--accent-soft); color: var(--accent-strong); }
+    .role.editor { background: color-mix(in srgb, var(--good, #16a34a) 14%, transparent); color: var(--good, #15803d); }
   `,
 })
 export class UsersPage {
   private api = inject(Api);
   private ask = inject(Confirm);
   private auth = inject(Auth);
+  private route = inject(ActivatedRoute);
+  hospitals = inject(HospitalStore);
   private version = signal(0);
   res = apiResource<UserDto[]>(() => { this.version(); return 'users'; });
+  /** The tab in the header: 'group' or a hospital's slug. */
+  of = toSignal(this.route.queryParamMap.pipe(map(q => q.get('of') ?? 'group')), { initialValue: 'group' });
+  shown = computed(() => (this.res.value() ?? []).filter(u => (u.hospital ?? 'group') === this.of())
+    .sort((a, b) => ROLE_ORDER[a.role as Role] - ROLE_ORDER[b.role as Role] || a.userName.localeCompare(b.userName)));
+  scopeName = computed(() => this.of() === 'group' ? 'Group' : this.hospitals.list.value()?.find(h => h.slug === this.of())?.name ?? this.of());
+  purpose = computed(() => this.of() === 'group'
+    ? 'Group users see every hospital and the group overview. Admin: everything, including Settings and users. Viewer: reads only.'
+    : `${this.scopeName()} users see only ${this.scopeName()}: no hospital tabs, no group overview. Admin: its weeks and its own settings. Editor: adds weeks and changes the weeks they added. Viewer: reads only.`);
   minLength = signal(10);
   form: UserForm | null = null;
   busy = signal(false);
   error = signal<string | null>(null);
   notice = signal<string | null>(null);
   dmy = dmy;
+  roleText = (r: string) => ROLE_TEXT[r as Role] ?? r;
 
-  constructor() { void this.auth.status().then(s => this.minLength.set(s.minPasswordLength ?? 10)).catch(() => undefined); }
+  constructor() {
+    void this.auth.status().then(s => this.minLength.set(s.minPasswordLength ?? 10)).catch(() => undefined);
+    // Another tab: close the form and the messages of the one before.
+    effect(() => { this.of(); this.form = null; this.error.set(null); this.notice.set(null); });
+  }
 
   isMe(id: string): boolean { return this.res.value()?.find(u => u.id === id)?.userName === this.auth.user()?.userName; }
   editing(): string { return this.res.value()?.find(u => u.id === this.form?.id)?.userName ?? ''; }
   locked(u: UserDto): boolean { return !!u.lockedUntil && new Date(u.lockedUntil + (u.lockedUntil.endsWith('Z') ? '' : 'Z')) > new Date(); }
 
-  startAdd(): void { this.open({ id: null, displayName: '', userName: '', role: 'office', password: '' }); }
-  startEdit(u: UserDto): void { this.open({ id: u.id, displayName: u.displayName, userName: u.userName, role: u.role, password: '' }); }
+  roles(f: UserForm): { value: Role; text: string }[] {
+    return f.hospital
+      ? [{ value: 'admin', text: 'Admin' }, { value: 'editor', text: 'Editor' }, { value: 'viewer', text: 'Viewer' }]
+      : [{ value: 'admin', text: 'Admin' }, { value: 'viewer', text: 'Viewer' }];
+  }
+  roleHint(f: UserForm): string {
+    const where = f.hospital ? this.hospitals.list.value()?.find(h => h.slug === f.hospital)?.name ?? 'the hospital' : 'every hospital';
+    switch (f.role) {
+      case 'admin': return f.hospital ? `All weeks of ${where}, and its OR sessions, roster and target overrides.` : 'Everything: every hospital, all Settings and users.';
+      case 'editor': return `Adds weeks to ${where} and changes the weeks they added.`;
+      default: return `Reads the dashboards of ${where}; changes nothing.`;
+    }
+  }
+  /** Editor is for hospital users only. */
+  hospitalChanged(f: UserForm): void { if (!f.hospital && f.role === 'editor') f.role = 'viewer'; }
+
+  startAdd(): void { this.open({ id: null, displayName: '', userName: '', role: 'viewer', hospital: this.of() === 'group' ? '' : this.of(), password: '' }); }
+  startEdit(u: UserDto): void { this.open({ id: u.id, displayName: u.displayName, userName: u.userName, role: u.role as Role, hospital: u.hospital ?? '', password: '' }); }
   private open(f: UserForm): void {
     this.form = f; this.error.set(null); this.notice.set(null);
     setTimeout(() => document.getElementById('u-full')?.focus());
@@ -564,14 +617,16 @@ export class UsersPage {
     if (!f.displayName.trim() || !f.userName.trim()) { this.error.set('Give the full name and the user name.'); return; }
     if (!f.id && f.password.length < this.minLength()) { this.error.set(`The password needs at least ${this.minLength()} characters.`); return; }
     const me = f.id !== null && this.isMe(f.id);
-    const body = { displayName: f.displayName.trim(), userName: f.userName.trim(), role: f.role, password: f.password || null };
+    const body = { displayName: f.displayName.trim(), userName: f.userName.trim(), role: f.role, hospital: f.hospital || null, password: f.password || null };
     this.busy.set(true); this.error.set(null); this.notice.set(null);
     try {
       if (f.id) await firstValueFrom(this.api.put<UserDto>(`users/${f.id}`, body));
       else await firstValueFrom(this.api.post<UserDto>('users', body));
       this.form = null;
       if (me) { await this.auth.logout(); return; }
-      this.notice.set(f.id ? `Saved ${body.userName}.` : `Added ${body.userName}. They can sign in now.`);
+      const where = body.hospital ? this.hospitals.list.value()?.find(h => h.slug === body.hospital)?.name ?? body.hospital : 'Group';
+      const moved = (body.hospital ?? 'group') !== this.of() ? ` They are now under ${where}.` : '';
+      this.notice.set((f.id ? `Saved ${body.userName}.` : `Added ${body.userName}. They can sign in now.`) + moved);
       this.version.update(v => v + 1);
     } catch (err) { this.error.set(toApiError(err).message); }
     finally { this.busy.set(false); }
@@ -589,6 +644,8 @@ export class UsersPage {
     finally { this.busy.set(false); }
   }
 }
+
+const ROLE_ORDER: Record<Role, number> = { admin: 0, editor: 1, viewer: 2 };
 
 interface HospitalForm { slug: string; name: string; rooms: string; start: string; end: string; days: boolean[]; }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -608,7 +665,8 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
               <form (submit)="save($event, f)">
                 <h2>{{ f.name || f.slug }} <span class="faint">· {{ weeks(f.slug) }} week(s)</span></h2>
                 <div class="fields">
-                  <label>Name <input [name]="f.slug + '-n'" [(ngModel)]="f.name" maxlength="100" required /></label>
+                  <label>Name <input [name]="f.slug + '-n'" [(ngModel)]="f.name" maxlength="100" required [disabled]="!auth.isGroupAdmin()"
+                    [title]="auth.isGroupAdmin() ? '' : 'Only a group admin can rename a hospital'" /></label>
                   <label class="wide">OR rooms <input [name]="f.slug + '-r'" [(ngModel)]="f.rooms" placeholder="e.g. OR 1, OR 2, OR 3, OR 4" />
                     <span class="faint">Separated by commas, as the admissions file names them (Room Name). Rooms not listed still count in every other KPI.</span></label>
                   <label>Session start <input type="time" [name]="f.slug + '-s'" [(ngModel)]="f.start" /></label>
@@ -645,6 +703,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 })
 export class HospitalsPage {
   private api = inject(Api);
+  auth = inject(Auth);
   store = inject(HospitalStore);
   private weeksStore = inject(WeekStore);
   DAYS = DAYS;

@@ -72,5 +72,5 @@ export interface TargetDto { code: string; group: KpiGroupKey; name: string; uni
 export interface RuleDto { phrase: string; category: string; }
 export interface Settings { hospital: string | null; clinicsA: string[]; clinicsB: string[]; targets: TargetDto[]; rejectionRules: RuleDto[]; surgeons: SurgeonDto[]; }
 export interface SurgeonDto { id: string; displayName: string; reportName: string | null; employeeNo: string | null; specialty: string | null; }
-export interface UserDto { id: string; userName: string; displayName: string; role: string; hasPassword: boolean; lastSignInAt: string | null; lockedUntil: string | null; }
+export interface UserDto { id: string; userName: string; displayName: string; role: string; hospital: string | null; hasPassword: boolean; lastSignInAt: string | null; lockedUntil: string | null; }
 export const REJECTION_CATEGORIES = ['Policy', 'Medical', 'Technical', 'Unclassified'];

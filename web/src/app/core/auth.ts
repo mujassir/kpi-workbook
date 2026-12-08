@@ -4,7 +4,9 @@ import { CanActivateFn, Router } from '@angular/router';
 import { catchError, firstValueFrom, throwError } from 'rxjs';
 import { Api } from './api';
 
-export interface Me { userName: string; displayName: string; role: 'admin' | 'office'; }
+export type Role = 'admin' | 'editor' | 'viewer';
+/** The signed-in user. hospital: their hospital's slug; null = the group (every hospital). */
+export interface Me { userName: string; displayName: string; role: Role; hospital: string | null; }
 export interface AuthStatus { setupNeeded: boolean; missing: string[]; minPasswordLength: number; user: Me | null; }
 export interface ApiError { code: string; message: string; status: number; weekId?: string | null; }
 
@@ -23,7 +25,29 @@ export class Auth {
   private api = inject(Api);
   private router = inject(Router);
   readonly user = signal<Me | null>(null);
+  /** An admin of the group or of a hospital: Settings (a hospital admin sees its own hospital's). */
   readonly isAdmin = computed(() => this.user()?.role === 'admin');
+  /** The user's hospital (slug); null for a group user, who sees every hospital. */
+  readonly hospital = computed(() => this.user()?.hospital ?? null);
+  readonly isGroup = computed(() => !!this.user() && !this.user()!.hospital);
+  /** Users, clinics, rejection mapping, group targets and the settings import. */
+  readonly isGroupAdmin = computed(() => this.isAdmin() && this.isGroup());
+  /** Admins and editors add weeks; viewers only read. */
+  readonly canAddWeek = computed(() => this.user()?.role === 'admin' || this.user()?.role === 'editor');
+
+  /** Change a week: admins, or the editor who added it. The server checks the same. */
+  canEditWeek(createdBy: string): boolean {
+    const u = this.user();
+    return !!u && (u.role === 'admin' || (u.role === 'editor' && createdBy.toLowerCase() === u.userName.toLowerCase()));
+  }
+
+  /** "Group admin", "Al Rayan editor": who the user is, in words. */
+  accessLabel(hospitalName?: string | null): string {
+    const u = this.user();
+    if (!u) return '';
+    const role = u.role === 'admin' ? 'admin' : u.role === 'editor' ? 'editor' : 'viewer';
+    return `${u.hospital ? (hospitalName ?? u.hospital) : 'Group'} ${role}`;
+  }
   private checked: Promise<AuthStatus> | null = null;
 
   /** Ask the server once per page load who is signed in and whether setup is still open. */
@@ -84,9 +108,34 @@ export const authGuard: CanActivateFn = async (_route, state) => {
   return router.createUrlTree(['/login'], { queryParams: { next: state.url } });
 };
 
+/** Settings: admins (a hospital admin gets its own hospital's pages only, see groupAdminGuard). */
 export const adminGuard: CanActivateFn = async () => {
   const auth = inject(Auth);
   const router = inject(Router);
   const s = await auth.status();
   return s.user?.role === 'admin' ? true : router.parseUrl('/dashboards/overview');
+};
+
+/** Users, clinics, rejection mapping, settings import: group admins only. */
+export const groupAdminGuard: CanActivateFn = async () => {
+  const auth = inject(Auth);
+  const router = inject(Router);
+  const s = await auth.status();
+  return s.user?.role === 'admin' && !s.user.hospital ? true : router.parseUrl('/settings/hospitals');
+};
+
+/** The group overview: group users only. */
+export const groupGuard: CanActivateFn = async () => {
+  const auth = inject(Auth);
+  const router = inject(Router);
+  const s = await auth.status();
+  return s.user && !s.user.hospital ? true : router.parseUrl('/dashboards/overview');
+};
+
+/** Add week: admins and editors. */
+export const addWeekGuard: CanActivateFn = async () => {
+  const auth = inject(Auth);
+  const router = inject(Router);
+  const s = await auth.status();
+  return s.user?.role === 'admin' || s.user?.role === 'editor' ? true : router.parseUrl('/weeks');
 };

@@ -4,19 +4,28 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KpiWorkbook.Api.Auth;
 
+/// <summary>
+/// Roles. A user is of the group (every hospital) or of one hospital, and has one role there:
+/// admin: everything in their scope · editor (hospital users only): adds weeks and changes the weeks they added · viewer: reads only.
+/// </summary>
 public static class Roles
 {
-    public const string Admin = "admin", Office = "office";
+    public const string Admin = "admin", Editor = "editor", Viewer = "viewer";
+    /// <summary>Policy: an admin of the group (users, clinics, rejection mapping, group targets, settings import).</summary>
+    public const string GroupAdmin = "group-admin";
+    /// <summary>The claim holding the user's hospital slug; absent for group users.</summary>
+    public const string HospitalClaim = "hospital";
 }
 
-public sealed record UserDto(Guid Id, string UserName, string DisplayName, string Role, bool HasPassword, DateTime? LastSignInAt, DateTime? LockedUntil);
-/// <summary>Add or edit a user. On edit a blank password keeps the current one.</summary>
-public sealed record UserEdit(string? UserName, string? DisplayName, string? Role, string? Password);
+/// <summary>A user. Hospital: the slug of the user's hospital; null = the group.</summary>
+public sealed record UserDto(Guid Id, string UserName, string DisplayName, string Role, string? Hospital, bool HasPassword, DateTime? LastSignInAt, DateTime? LockedUntil);
+/// <summary>Add or edit a user. Hospital: a slug, or null / blank for the group. On edit a blank password keeps the current one.</summary>
+public sealed record UserEdit(string? UserName, string? DisplayName, string? Role, string? Hospital, string? Password);
 
 /// <summary>
-/// The app's users. Role admin: everything; role office: dashboards and week data (no delete, no settings).
-/// The first start creates "admin" and "office" without passwords: the setup page sets them (at least
-/// Auth:MinPasswordLength characters). After that an admin adds, edits and deletes users in Settings › Users. 5 wrong passwords lock the user for 15 minutes.
+/// The app's users, each of the group or of one hospital, with a role (see <see cref="Roles"/>).
+/// The first start creates "admin" (a group admin) without a password: the setup page sets it (at least
+/// Auth:MinPasswordLength characters). After that a group admin adds, edits and deletes users in Settings › Users. 5 wrong passwords lock the user for 15 minutes.
 /// </summary>
 public sealed class UserService(KpiDbContext db, IConfiguration config)
 {
@@ -26,14 +35,17 @@ public sealed class UserService(KpiDbContext db, IConfiguration config)
     public static readonly TimeSpan Lockout = TimeSpan.FromMinutes(15);
     private static readonly PasswordHasher<AppUser> Hasher = new();
 
-    /// <summary>First start (no user at all): create admin and office, without passwords.</summary>
+    /// <summary>First start (no user at all): create admin, a group admin without a password.</summary>
     public async Task SeedAsync(CancellationToken ct)
     {
         if (await db.Users.AnyAsync(ct)) return;
         db.Users.Add(new AppUser { Id = Guid.NewGuid(), UserName = "admin", DisplayName = "Administrator", Role = Roles.Admin });
-        db.Users.Add(new AppUser { Id = Guid.NewGuid(), UserName = "office", DisplayName = "Office user", Role = Roles.Office });
         await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>The slug of the user's hospital (for the sign-in claim); null = the group.</summary>
+    public async Task<string?> HospitalSlugAsync(AppUser u, CancellationToken ct) =>
+        u.HospitalId is { } id ? await db.Hospitals.Where(h => h.Id == id).Select(h => h.Slug).FirstOrDefaultAsync(ct) : null;
 
     /// <summary>Users that still need a password (setup is open only while this is not empty).</summary>
     public async Task<List<string>> MissingPasswordsAsync(CancellationToken ct) =>
@@ -74,9 +86,13 @@ public sealed class UserService(KpiDbContext db, IConfiguration config)
         return u;
     }
 
-    public async Task<List<UserDto>> ListAsync(CancellationToken ct) =>
-        (await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync(ct))
-        .Select(u => new UserDto(u.Id, u.UserName, u.DisplayName, u.Role, u.PasswordHash is not null, u.LastSignInAt, u.LockedUntil)).ToList();
+    public async Task<List<UserDto>> ListAsync(CancellationToken ct)
+    {
+        var slugs = await db.Hospitals.AsNoTracking().ToDictionaryAsync(h => h.Id, h => h.Slug, ct);
+        return (await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync(ct))
+            .Select(u => new UserDto(u.Id, u.UserName, u.DisplayName, u.Role, u.HospitalId is { } h ? slugs.GetValueOrDefault(h) : null,
+                u.PasswordHash is not null, u.LastSignInAt, u.LockedUntil)).ToList();
+    }
 
     public async Task<UserDto> AddAsync(UserEdit e, CancellationToken ct)
     {
@@ -91,8 +107,12 @@ public sealed class UserService(KpiDbContext db, IConfiguration config)
     public async Task<UserDto> UpdateAsync(Guid id, Guid me, UserEdit e, CancellationToken ct)
     {
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw AppError.NotFound("The user");
-        if (id == me && e.Role is { } r && r != Roles.Admin) throw AppError.Invalid("You cannot take admin access from yourself: ask another admin.");
+        if (id == me && (e.Role != Roles.Admin || !string.IsNullOrWhiteSpace(e.Hospital)))
+            throw AppError.Invalid("You cannot take group admin access from yourself: ask another group admin.");
+        var oldName = u.UserName;
         await ApplyAsync(u, e, isNew: false, ct);
+        // The weeks a user added stay theirs (an editor may change only those) when the user name changes.
+        if (u.UserName != oldName) await db.KpiWeeks.Where(w => w.CreatedBy == oldName).ExecuteUpdateAsync(x => x.SetProperty(w => w.CreatedBy, u.UserName), ct);
         await EnsureAnAdminAsync(u, ct);
         await db.SaveChangesAsync(ct);
         return (await ListAsync(ct)).First(x => x.Id == u.Id);
@@ -115,42 +135,47 @@ public sealed class UserService(KpiDbContext db, IConfiguration config)
         if (await db.Users.AnyAsync(x => x.UserName == name && x.Id != u.Id, ct)) throw AppError.Invalid($"There is already a user called {name}.");
         var full = (e.DisplayName ?? "").Trim();
         if (full.Length is 0 or > 100) throw AppError.Invalid("Give the user's full name (at most 100 characters).");
-        if (e.Role is not (Roles.Admin or Roles.Office)) throw AppError.Invalid("Choose the access: admin or office.");
+        Guid? hospitalId = null;
+        if (!string.IsNullOrWhiteSpace(e.Hospital))
+            hospitalId = (await db.Hospitals.FirstOrDefaultAsync(h => h.Slug == e.Hospital.Trim(), ct) ?? throw AppError.Invalid($"There is no hospital \"{e.Hospital}\".")).Id;
+        if (hospitalId is null && e.Role is not (Roles.Admin or Roles.Viewer)) throw AppError.Invalid("Choose the role of a group user: admin or viewer.");
+        if (hospitalId is not null && e.Role is not (Roles.Admin or Roles.Editor or Roles.Viewer)) throw AppError.Invalid("Choose the role: admin, editor or viewer.");
         if (isNew || !string.IsNullOrEmpty(e.Password))
         {
             Check(e.Password, name);
             u.PasswordHash = Hasher.HashPassword(u, e.Password!);
             u.FailedAttempts = 0; u.LockedUntil = null;
         }
-        u.UserName = name; u.DisplayName = full; u.Role = e.Role;
+        u.UserName = name; u.DisplayName = full; u.Role = e.Role; u.HospitalId = hospitalId;
     }
 
-    /// <summary>At least one admin with a password must remain, or no one could open Settings.</summary>
+    /// <summary>At least one group admin with a password must remain, or no one could manage users and settings.</summary>
     private async Task EnsureAnAdminAsync(AppUser? changed, CancellationToken ct)
     {
-        var admins = await db.Users.Where(x => x.Role == Roles.Admin && x.PasswordHash != null).Select(x => x.Id).ToListAsync(ct);
+        var admins = await db.Users.Where(x => x.Role == Roles.Admin && x.HospitalId == null && x.PasswordHash != null).Select(x => x.Id).ToListAsync(ct);
         var removed = db.ChangeTracker.Entries<AppUser>().Where(x => x.State == EntityState.Deleted).Select(x => x.Entity.Id).ToHashSet();
-        var count = admins.Count(id => !removed.Contains(id) && id != changed?.Id) + (changed is { Role: Roles.Admin, PasswordHash: not null } ? 1 : 0);
-        if (count == 0) throw AppError.Invalid("Keep at least one admin user.");
+        var count = admins.Count(id => !removed.Contains(id) && id != changed?.Id) + (changed is { Role: Roles.Admin, HospitalId: null, PasswordHash: not null } ? 1 : 0);
+        if (count == 0) throw AppError.Invalid("Keep at least one group admin.");
     }
 
-    /// <summary>Command line --reset-admin: clear the password of the first admin user (admin, if it exists) so the setup page asks for a new one.</summary>
+    /// <summary>Command line --reset-admin: clear the password of "admin" (made a group admin), or of the first group admin, so the setup page asks for a new one.</summary>
     public async Task<string> ResetAdminAsync(CancellationToken ct)
     {
         var u = await db.Users.FirstOrDefaultAsync(x => x.UserName == "admin", ct)
-            ?? await db.Users.Where(x => x.Role == Roles.Admin).OrderBy(x => x.UserName).FirstOrDefaultAsync(ct);
+            ?? await db.Users.Where(x => x.Role == Roles.Admin && x.HospitalId == null).OrderBy(x => x.UserName).FirstOrDefaultAsync(ct);
         if (u is null)
         {
             db.Users.Add(u = new AppUser { Id = Guid.NewGuid(), UserName = "admin", DisplayName = "Administrator", Role = Roles.Admin });
         }
+        u.Role = Roles.Admin; u.HospitalId = null;
         u.PasswordHash = null; u.FailedAttempts = 0; u.LockedUntil = null;
         await db.SaveChangesAsync(ct);
         return u.UserName;
     }
 
-    /// <summary>A stamp of the user's password, name and access: a session from before any of them changed stops working.</summary>
+    /// <summary>A stamp of the user's password, name, role and hospital: a session from before any of them changed stops working.</summary>
     public static string Stamp(AppUser u) => u.PasswordHash is null ? ""
-        : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{u.PasswordHash}|{u.UserName}|{u.Role}")))[..16];
+        : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{u.PasswordHash}|{u.UserName}|{u.Role}|{u.HospitalId}")))[..16];
 
     private void Check(string? pw, string user)
     {

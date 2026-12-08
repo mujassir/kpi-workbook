@@ -25,8 +25,26 @@ The package is framework-dependent for win-x64. It contains no data: the databas
 ## Deploy or update
 
 1. Stop the site (or drop an `app_offline.htm` in the site folder) so the DLLs are not locked.
-2. Unzip `kpi-workbook-iis.zip` into the site folder, over the old files. Keep `data\` and your edited `web.config` if you changed it.
-3. Start the site and open it. The first visit asks for the admin password.
+2. Back up the data folder: copy `kpi.db` (with `kpi.db-wal` and `kpi.db-shm` if they are there) somewhere safe.
+   The site is stopped, so the copy is complete.
+3. Unzip `kpi-workbook-iis.zip` into the site folder, over the old files. Keep `data\` and your edited `web.config` if you changed it.
+4. Start the site and open it. A new install asks for the admin password on the first visit.
+
+### The database updates itself
+
+There is nothing to run by hand. On start, the app brings an older `kpi.db` up to date and keeps every week, setting and user:
+it adds the new columns, moves old data into place and recalculates weeks made by an older version. The first start after
+an update can take a little longer while that runs.
+
+The update that brought user access (group or one hospital; roles admin, editor, viewer) also:
+
+- gives every existing user group access: they see every hospital, as before;
+- keeps `admin` an admin and turns `office` into a **viewer** (it reads only and no longer uploads weeks). To let that
+  user keep uploading, make them an admin, or a hospital editor, in Settings › Users;
+- signs everyone out once.
+
+To go back to the previous version, stop the site, put the old files and the backed-up `kpi.db` back, and start it.
+The new version's database is not meant for the old version.
 
 ## PUT, PATCH and DELETE (WebDAV)
 

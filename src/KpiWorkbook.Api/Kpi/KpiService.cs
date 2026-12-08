@@ -810,6 +810,15 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
 
     private static void Touch(KpiWeek w, string user) { w.UpdatedBy = user; w.UpdatedAt = DateTime.UtcNow; }
 
+    /// <summary>The hospital (slug) of a week and who added it: what the access checks need.</summary>
+    public async Task<(string Hospital, string CreatedBy)> WeekOwnerAsync(Guid id, CancellationToken ct)
+    {
+        var x = await db.KpiWeeks.AsNoTracking().Where(w => w.Id == id)
+            .Join(db.Hospitals, w => w.HospitalId, h => h.Id, (w, h) => new { h.Slug, w.CreatedBy }).FirstOrDefaultAsync(ct)
+            ?? throw AppError.NotFound("The week");
+        return (x.Slug, x.CreatedBy);
+    }
+
     private async Task<KpiWeek> WeekAsync(Guid id, CancellationToken ct) =>
         await db.KpiWeeks.FirstOrDefaultAsync(w => w.Id == id, ct) ?? throw AppError.NotFound("The week");
 }

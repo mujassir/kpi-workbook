@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { adminGuard, authGuard } from './core/auth';
+import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
 import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
 import { SettingsImportPage } from './features/settings-import';
 import { ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
@@ -19,24 +19,24 @@ export const routes: Routes = [
       { path: 'dashboards/booking', component: Dashboard, data: { view: 'booking' }, title: 'Booking · OR Performance Dashboard' },
       { path: 'dashboards/intra-op', component: Dashboard, data: { view: 'intraop' }, title: 'Intra-op · OR Performance Dashboard' },
       { path: 'dashboards/supporting', component: Dashboard, data: { view: 'supporting' }, title: 'Supporting KPIs · OR Performance Dashboard' },
-      { path: 'group', component: GroupPage, title: 'Group overview · OR Performance Dashboard' },
+      { path: 'group', component: GroupPage, canActivate: [groupGuard], title: 'Group overview · OR Performance Dashboard' },
       { path: 'dashboards/cancellations', component: Dashboard, data: { view: 'cancellations' }, title: 'Cancellations · OR Performance Dashboard' },
       { path: 'dashboards/rejections', component: Dashboard, data: { view: 'rejections' }, title: 'Insurance rejections · OR Performance Dashboard' },
       { path: 'dashboards/above-target', component: Dashboard, data: { view: 'above' }, title: 'Above-target cases · OR Performance Dashboard' },
       { path: 'dashboards/trends', component: TrendsPage, title: 'Trends · OR Performance Dashboard' },
       { path: 'weeks', component: WeeksPage, title: 'Week history · OR Performance Dashboard' },
-      { path: 'weeks/new', component: NewWeekPage, title: 'Add week · OR Performance Dashboard' },
+      { path: 'weeks/new', component: NewWeekPage, canActivate: [addWeekGuard], title: 'Add week · OR Performance Dashboard' },
       { path: 'weeks/:id', component: WeekDetailsPage, title: 'Week · OR Performance Dashboard' },
       { path: 'data-checks', component: Dashboard, data: { view: 'checks' }, title: 'Data checks · OR Performance Dashboard' },
       { path: 'settings', canActivate: [adminGuard], children: [
         { path: '', pathMatch: 'full', redirectTo: 'hospitals' },
         { path: 'hospitals', component: HospitalsPage, title: 'Hospitals · OR Performance Dashboard' },
-        { path: 'clinics', component: ClinicsPage, title: 'Clinics · OR Performance Dashboard' },
+        { path: 'clinics', component: ClinicsPage, canActivate: [groupAdminGuard], title: 'Clinics · OR Performance Dashboard' },
         { path: 'targets', component: TargetsPage, title: 'Baselines and targets · OR Performance Dashboard' },
-        { path: 'rules', component: RulesPage, title: 'Rejection mapping · OR Performance Dashboard' },
+        { path: 'rules', component: RulesPage, canActivate: [groupAdminGuard], title: 'Rejection mapping · OR Performance Dashboard' },
         { path: 'surgeons', component: SurgeonsPage, title: 'Surgeon roster · OR Performance Dashboard' },
-        { path: 'users', component: UsersPage, title: 'Users · OR Performance Dashboard' },
-        { path: 'import', component: SettingsImportPage, title: 'Import settings · OR Performance Dashboard' },
+        { path: 'users', component: UsersPage, canActivate: [groupAdminGuard], title: 'Users · OR Performance Dashboard' },
+        { path: 'import', component: SettingsImportPage, canActivate: [groupAdminGuard], title: 'Import settings · OR Performance Dashboard' },
       ] },
     ],
   },

@@ -25,7 +25,7 @@ const SHARED_STYLES = `
       <label>Password <input name="p" type="password" [(ngModel)]="password" autocomplete="current-password" required /></label>
       @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
       <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Signing in…' : 'Sign in' }}</button>
-      <p class="faint">Users: <strong>admin</strong> (everything) and <strong>office</strong> (dashboards and week data). Forgot the admin password? Run the app once with <code>--reset-admin</code>.</p>
+      <p class="faint">Ask your administrator for a user. Forgot the admin password? Run the app once with <code>--reset-admin</code>.</p>
     </form>
   `,
   styles: SHARED_STYLES,
@@ -65,7 +65,7 @@ export class Login {
       <p class="muted">No password ships with the app. Choose one for each user below: at least {{ min() }} characters. Keep them somewhere safe.</p>
       @for (u of missing(); track u) {
         <fieldset>
-          <legend>{{ u === 'admin' ? 'admin — everything, including Settings' : u === 'office' ? 'office — dashboards and week data' : u }}</legend>
+          <legend>{{ u === 'admin' ? 'admin — group admin: every hospital, Settings and users' : u }}</legend>
           <label>Password <input type="password" [name]="u + '1'" [(ngModel)]="pw[u]" autocomplete="new-password" [minlength]="min()" required /></label>
           <label>Repeat it <input type="password" [name]="u + '2'" [(ngModel)]="again[u]" autocomplete="new-password" required /></label>
         </fieldset>
