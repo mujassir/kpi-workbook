@@ -1,0 +1,9 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-22,KHALID MONA AL PLACEHOLDER,9999208232,DR. AHMED MAHA BIN FICTIVE,Inguinal hernia repair,,Doctor travelling,Cancelled by doctor,Yes
+2026-11-22,NOURA NOURA AL DUMMY,9910533937,DR. MOHAMMED TARIQ BIN TRIAL,Lumbar discectomy,1,"NOT ADMITTED, did not come",Patient no-show / not admitted,Yes
+2026-11-22,REEM FATIMAH AL MOCK,9738139313,DR. HASSAN OMAR AL SPECIMEN,Cystoscopy,,Doctor travelling,Cancelled by doctor,No
+2026-11-23,MOHAMMED NASSER AL MOCK,9635967292,DR. HASSAN NOURA AL DEMO,Ureteroscopy,,High blood sugar,Patient condition,No
+2026-11-24,MAHA TARIQ BIN TRIAL,9492132550,DR. LAYLA AHMED AL EXAMPLE,Phaco with IOL,,NOT ADMITTED DUE TO FINANCIAL ISSUE,Financial issue,Yes
+2026-11-24,NOURA SARA AL INVENT,9666111429,DR. OMAR DANA AL MOCK,Port insertion,1,"NOT ADMITTED, did not come",Patient no-show / not admitted,No
+2026-11-25,MONA FATIMAH AL DUMMY,9507050409,DR. AHMED AISHA BIN FICTIVE,Tonsillectomy,,NOT ADMITTED DUE TO FINANCIAL ISSUE,Financial issue,No
+2026-11-25,AISHA AHMED AL INVENT,9294228733,DR. LINA ABDULLAH AL MOCK,Lumbar discectomy,,Surgeon emergency case,Cancelled by doctor,No

@@ -1,0 +1,4 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-08,MAHA NOURA AL MODEL,9293160247,DR. SAAD AHMED AL DEMO,Appendectomy,1,Patient did not show up,Patient no-show / not admitted,No
+2026-11-12,MOHAMMED FAISAL AL DEMO,9600705660,DR. MOHAMMED MONA AL PLACEHOLDER,VP shunt,,OR time not available,Others,No
+2026-11-12,LINA TARIQ AL INVENT,9452362126,DR. FAISAL DANA AL DEMO,Pterygium excision,,Surgeon emergency case,Cancelled by doctor,No

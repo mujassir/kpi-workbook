@@ -1,0 +1,3 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-15,KHALID ABDULLAH AL MOCK,9369696874,DR. SAAD KHALID BIN TRIAL,Wisdom tooth extraction under GA,,NOT ADMITTED DUE TO FINANCIAL ISSUE,Financial issue,No
+2026-11-16,OMAR LAYLA AL PLACEHOLDER,9475569659,DR. SAAD AHMED AL DEMO,Inguinal hernia repair,1,"NOT ADMITTED, did not come",Patient no-show / not admitted,No

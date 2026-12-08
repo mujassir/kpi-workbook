@@ -1,0 +1,4 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-29,LAYLA MONA AL SPECIMEN,9711275307,DR. HIND LAYLA AL DUMMY,Septoplasty,,Upper respiratory infection,Patient condition,Yes
+2026-11-29,FAISAL TARIQ AL TEST,9417544492,DR. ALI OMAR BIN TRIAL,Hypospadias repair,1,"Not admitted, no reply on calls",Patient no-show / not admitted,Yes
+2026-11-30,KHALID NOURA AL SAMPLE,9986320419,DR. MOHAMMED HASSAN BIN FICTIVE,Pterygium excision,,Surgeon emergency case,Cancelled by doctor,No

@@ -1,0 +1,7 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-15,HASSAN AISHA BIN FICTIVE,9808789703,DR. MOHAMMED TARIQ BIN TRIAL,Spinal fusion L4-L5,,High blood pressure,Patient condition,Yes
+2026-11-15,KHALID NOURA AL SAMPLE,9441793632,DR. REEM DANA AL DUMMY,Pediatric hernia repair,,Equipment not available,Others,Yes
+2026-11-15,REEM ALI AL SAMPLE,9120290186,DR. SAAD HUDA AL EXAMPLE,Orchidopexy,1,Patient did not show up,Patient no-show / not admitted,No
+2026-11-15,HASSAN HUDA BIN FICTIVE,9207682033,DR. YOUSEF FATIMAH BIN FICTIVE,Knee arthroscopy,,OR time not available,Others,No
+2026-11-15,ALI ALI AL SPECIMEN,9572405915,DR. HASSAN NOURA AL DEMO,Circumcision,,Insurance approval expired,Financial issue,No
+2026-11-18,FATIMAH MOHAMMED AL SAMPLE,9690693754,DR. HASSAN NOURA AL DEMO,Circumcision,,OR time not available,Others,Yes

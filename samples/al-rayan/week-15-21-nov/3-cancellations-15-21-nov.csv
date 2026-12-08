@@ -1,0 +1,5 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-15,AHMED SAAD AL MODEL,9872989525,DR. MAHA FATIMAH AL SPECIMEN,Excision of lipoma,1,"NOT ADMITTED, did not come",Patient no-show / not admitted,Yes
+2026-11-15,MAHA ALI AL INVENT,9143013017,DR. NASSER MONA BIN TRIAL,Cystoscopy,,Upper respiratory infection,Patient condition,Yes
+2026-11-16,YOUSEF NOURA AL MODEL,9533090361,DR. FAISAL HIND AL DEMO,ACL reconstruction,,Doctor travelling,Cancelled by doctor,Yes
+2026-11-19,AISHA REEM AL MODEL,9790667411,DR. NOURA HUDA AL DUMMY,Cystoscopy,,High blood sugar,Patient condition,Yes

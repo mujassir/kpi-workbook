@@ -1,0 +1,6 @@
+﻿DATE,PATIENT NAME,PATIENT ID#,SURGEON,PROCEDURE,Patient Donot Show / Not Admitted (not used),(Specify Reason),Cancellation reason ▼,Rescheduled ▼ (Yes / No)
+2026-11-09,MAHA KHALID AL MODEL,9172240392,DR. AHMED MAHA BIN FICTIVE,Excision of lipoma,,OR time not available,Others,No
+2026-11-10,SAAD YOUSEF AL INVENT,9576503952,DR. LAYLA AHMED AL EXAMPLE,Pterygium excision,,Doctor postponed the case,Cancelled by doctor,Yes
+2026-11-11,REEM HIND AL DEMO,9435669395,DR. KHALID HIND BIN FICTIVE,ORIF distal radius,,Insurance approval expired,Financial issue,No
+2026-11-12,MOHAMMED FAISAL AL TEST,9503507071,DR. KHALID HIND BIN FICTIVE,ACL reconstruction,,High blood sugar,Patient condition,Yes
+2026-11-12,ALI LINA AL SPECIMEN,9456730604,DR. HASSAN SAAD AL TEST,AV fistula creation,1,Patient did not show up,Patient no-show / not admitted,Yes
