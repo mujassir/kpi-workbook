@@ -10,7 +10,8 @@ reservation numbers. No row comes from a real file. Safe to commit and to show.
     python3 scripts/make-samples.py 2026-11-08 4    # 4 weeks from Sunday 8 Nov 2026
 
 Output: samples/<hospital>/week-<dd>-<dd-mon>/1-admission-requests-….csv, 2-approval-desk-….csv, 3-cancellations-….csv
-The same start date always gives the same files (fixed random seed).
+and samples/<hospital>/surgeon-roster-<hospital>.xlsx: the hospital's invented surgeons, for Settings › Import Setting.
+The same start date always gives the same files (fixed random seed). The roster workbooks need openpyxl (pip install openpyxl).
 """
 import csv
 import datetime as dt
@@ -304,6 +305,53 @@ def cancellations(h, start, index):
     return sorted(rows, key=lambda x: x[0])
 
 
+SPECIALTY = {
+    "GENERAL SURGERY CLINIC": "General Surgery", "ORTHOPEDICS": "Orthopedics", "ENT CLINIC": "ENT", "UROLOGY CLINIC": "Urology",
+    "OPHTHALMOLOGY": "Ophthalmology", "PLASTIC SURGERY CLINIC": "Plastic Surgery", "SPINAL SURGERY": "Spine Surgery",
+    "NEURO SURGERY": "Neurosurgery", "VASCULAR": "Vascular Surgery", "BARIATRICS": "Bariatric Surgery", "Oncology": "Surgical Oncology",
+    "Maxilliofacial Surgery": "Maxillofacial Surgery", "Pediatric Urology": "Pediatric Urology",
+    "Thoracic and Foregut Surgery": "Thoracic Surgery", "Pediatric Surgery": "Pediatric Surgery",
+}
+
+
+def write_roster(h, path):
+    """The hospital's surgeons in the layout Settings › Import Setting reads: a Settings tab whose block is headed
+    "Surgeon — name as in the surgeons reference", with employee #, specialty and the name as the reports spell it.
+    No clinics and no KPI Ref tab, so the import offers the roster only. The title must not start with "Surgeon":
+    the import takes the first such cell as the block's heading."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    r = random.Random(h.slug)  # its own random numbers: the CSV files stay the same
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Settings"
+    ws["B1"] = f"Sample roster · {h.slug.replace('-', ' ').title()} · sample data, all names invented"
+    ws["B1"].font = Font(bold=True, size=13)
+    head = ["Surgeon — name as in the surgeons reference", "Employee #", "Specialty", "", "", "", "Name in the reports"]
+    for i, t in enumerate(head):
+        cell = ws.cell(row=3, column=2 + i, value=t or None)
+        if t:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="1F4E78")
+    seen, row = set(), 4
+    for clinic, *_ in CLINICS:
+        for doctor in h.doctors[clinic]:
+            if doctor in seen:
+                continue
+            seen.add(doctor)
+            display = "Dr. " + doctor[4:].title().replace("Al ", "Al-").replace("Bin ", "bin ")
+            ws.cell(row=row, column=2, value=display)
+            ws.cell(row=row, column=3, value=str(r.randint(100_000, 999_999)))
+            ws.cell(row=row, column=4, value=SPECIALTY[clinic])
+            ws.cell(row=row, column=8, value=doctor)
+            row += 1
+    for col, width in {"B": 40, "C": 13, "D": 22, "H": 40}.items():
+        ws.column_dimensions[col].width = width
+    wb.save(path)
+    return len(seen)
+
+
 def write(path, header, rows):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
@@ -346,6 +394,8 @@ def main():
             write(os.path.join(folder, f"2-approval-desk-{lab}.csv"), *appr)
             write(os.path.join(folder, f"3-cancellations-{lab}.csv"), *canc)
             print(f"{slug:11} {lab:14} admissions {len(adm[1]):5}  approvals {len(appr[1]):5}  cancellations {len(canc[1]):3}")
+        n = write_roster(h, os.path.join(OUT, slug, f"surgeon-roster-{slug}.xlsx"))
+        print(f"{slug:11} surgeon roster: {n} surgeons")
 
 
 if __name__ == "__main__":

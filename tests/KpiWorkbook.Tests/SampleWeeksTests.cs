@@ -63,4 +63,41 @@ public sealed class SampleWeeksTests(ITestOutputHelper output)
         }
         finally { data.Delete(true); }
     }
+
+    /// <summary>Each hospital's roster workbook reads in Import Setting as a roster only, and names every doctor of its sample files.</summary>
+    [Fact]
+    public void Every_sample_roster_imports_and_covers_the_doctors()
+    {
+        var folder = SamplesFolder();
+        if (folder is null) { output.WriteLine("Skipped: no samples folder."); return; }
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        foreach (var dir in Directory.GetDirectories(folder).Order())
+        {
+            var hospital = Path.GetFileName(dir);
+            var file = Path.Combine(dir, $"surgeon-roster-{hospital}.xlsx");
+            Assert.True(File.Exists(file), $"{file} is missing");
+            using var stream = File.OpenRead(file);
+            var p = SettingsImport.Read(Path.GetFileName(file), stream, []);
+            Assert.Null(p.Clinics);      // the roster only: clinics and targets stay as they are
+            Assert.Empty(p.Targets);
+            Assert.NotNull(p.Surgeons);
+            Assert.All(p.Surgeons!, s => Assert.False(string.IsNullOrWhiteSpace(s.DisplayName) || string.IsNullOrWhiteSpace(s.ReportName)
+                                                      || string.IsNullOrWhiteSpace(s.EmployeeNo) || string.IsNullOrWhiteSpace(s.Specialty)));
+            var onRoster = p.Surgeons!.Select(s => KpiCalculator.Norm(s.ReportName)).ToHashSet();
+
+            var defaults = Path.Combine(folder, "..", "src", "KpiWorkbook.Api", "Kpi", "defaults.json");
+            var listA = System.Text.Json.JsonDocument.Parse(File.ReadAllText(defaults)).RootElement.GetProperty("clinicsA")
+                .EnumerateArray().Select(e => KpiCalculator.Norm(e.GetString())).ToHashSet();
+            var doctors = new HashSet<string>();
+            foreach (var csv in Directory.GetFiles(dir, "1-admission-requests-*.csv", SearchOption.AllDirectories))
+            {
+                using var s = File.OpenRead(csv);
+                foreach (var row in KpiService.ParseAdmissions(csv, KpiFileReader.Read(csv, s)))
+                    if (listA.Contains(KpiCalculator.Norm(row.ClinicName)) && row.RequesterDoctor is { } d) doctors.Add(KpiCalculator.Norm(d));
+            }
+            var missing = doctors.Where(d => !onRoster.Contains(d)).ToList();
+            output.WriteLine($"{hospital}: {p.Surgeons!.Count} surgeons on the roster, {doctors.Count} doctors in the files, {missing.Count} missing");
+            Assert.Empty(missing);
+        }
+    }
 }
