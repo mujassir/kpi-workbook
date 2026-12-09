@@ -202,6 +202,9 @@ public sealed record KpiSurgeonDto(Guid Id, string DisplayName, string? ReportNa
 public sealed record KpiTargetDto(string Code, string Group, string Name, string Unit, string Better, double? Baseline, double? Target,
     double? GroupBaseline = null, double? GroupTarget = null);
 public sealed record KpiRuleDto(string Phrase, string Category);
+/// <summary>How much each setting holds, group-wide. Targets and Overrides count the KPIs with a baseline or a target.</summary>
+public sealed record KpiSettingsCounts(int ClinicsA, int ClinicsB, int Targets, int Overrides, int RejectionRules, int Surgeons);
+
 public sealed record KpiSettings(string? Hospital, List<string> ClinicsA, List<string> ClinicsB, List<KpiTargetDto> Targets, List<KpiSurgeonDto> Surgeons,
     List<KpiRuleDto> RejectionRules);
 public sealed record KpiHospitalDto(Guid Id, string Slug, string Name, List<string> OrRooms, string? SessionStart, string? SessionEnd, List<int> WorkingDays, int Weeks);

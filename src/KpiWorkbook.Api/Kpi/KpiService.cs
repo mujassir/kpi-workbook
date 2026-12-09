@@ -554,6 +554,41 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         return await SettingsAsync(h?.Slug, ct);
     }
 
+    /// <summary>How much each setting holds, group-wide: what the Delete settings prompt shows.</summary>
+    public async Task<KpiSettingsCounts> SettingsCountsAsync(CancellationToken ct) => new(
+        await db.KpiClinics.CountAsync(c => c.List == "A", ct),
+        await db.KpiClinics.CountAsync(c => c.List == "B", ct),
+        await db.KpiTargets.CountAsync(t => t.HospitalId == null && (t.Baseline != null || t.Target != null), ct),
+        await db.KpiTargets.CountAsync(t => t.HospitalId != null && (t.Baseline != null || t.Target != null), ct),
+        await db.KpiRejectionRules.CountAsync(ct),
+        await db.KpiSurgeons.CountAsync(ct));
+
+    /// <summary>
+    /// Delete the chosen settings for the whole group, then recalculate every week. The hospitals, their OR sessions, users
+    /// and weeks stay. The group's target rows are kept with no values, so the first-start seeding does not put the
+    /// defaults back. Returns what was there before.
+    /// </summary>
+    public async Task<KpiSettingsCounts> ClearSettingsAsync(bool clinics, bool targets, bool rules, bool surgeons, CancellationToken ct)
+    {
+        var before = await SettingsCountsAsync(ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            if (clinics) await db.KpiClinics.ExecuteDeleteAsync(ct);
+            if (targets)
+            {
+                await db.KpiTargets.Where(t => t.HospitalId != null).ExecuteDeleteAsync(ct);
+                await db.KpiTargets.Where(t => t.HospitalId == null)
+                    .ExecuteUpdateAsync(u => u.SetProperty(t => t.Baseline, (double?)null).SetProperty(t => t.Target, (double?)null), ct);
+            }
+            if (rules) await db.KpiRejectionRules.ExecuteDeleteAsync(ct);
+            if (surgeons) await db.KpiSurgeons.ExecuteDeleteAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        db.ChangeTracker.Clear();
+        await RecalculateAllAsync(ct);
+        return before;
+    }
+
     /// <summary>Read the settings a WDS workbook holds, to preview against the current ones. Nothing is saved.</summary>
     public async Task<SettingsImportPreview> PreviewImportAsync(string fileName, Stream content, CancellationToken ct)
     {

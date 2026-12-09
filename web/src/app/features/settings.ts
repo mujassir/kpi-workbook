@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -747,6 +747,44 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   imports: [FormsModule, ...UI],
   template: `
     <v-page title="Hospitals" purpose="Each hospital has its own weeks and dashboards; the KPIs and their rules are the same for all. The OR sessions here give OR utilisation (C13).">
+      @if (auth.isGroupAdmin()) {
+        <ng-container actions><button class="btn danger" type="button" (click)="openClear()" [disabled]="busy()">Delete settings…</button></ng-container>
+      }
+      <dialog #clearDlg class="clear" (cancel)="$event.preventDefault(); closeClear()" (click)="clearOutside($event)" aria-labelledby="clear-title">
+        @if (clear(); as c) {
+          <form (submit)="$event.preventDefault(); runClear()">
+            <h2 id="clear-title">Delete settings</h2>
+            <p>Deletes the settings you tick, for <strong>every hospital</strong>: the clinic lists and the rejection mapping are shared by all,
+              and baselines, targets and rosters are cleared for the group and each hospital. Every week is then recalculated with what is left.</p>
+            <p class="keep">Nothing else changes: the hospitals, their names and OR sessions, the users and the uploaded weeks all stay.
+              You can enter the settings again on their pages, or load them from a WDS workbook on the Import page. This cannot be undone.</p>
+
+            <fieldset>
+              <legend>What to delete</legend>
+              <label class="all"><input type="checkbox" name="all" [checked]="allTicked()" [indeterminate]="someTicked() && !allTicked()" (change)="tickAll($any($event.target).checked)" /> Select all</label>
+              @for (o of CLEAR_OPTIONS; track o.key) {
+                <label class="opt" [class.on]="c.pick[o.key]">
+                  <input type="checkbox" [name]="o.key" [(ngModel)]="c.pick[o.key]" />
+                  <span>
+                    <span class="head"><strong>{{ o.title }}</strong> <span class="count">{{ countText(o.key) }}</span></span>
+                    <span class="what">{{ o.what }}</span>
+                    <span class="then">{{ o.then }}</span>
+                  </span>
+                </label>
+              }
+            </fieldset>
+
+            <label class="type"><span>Type <strong>DELETE</strong> to confirm</span>
+              <input type="text" name="typed" autocomplete="off" spellcheck="false" [(ngModel)]="c.typed" /></label>
+            @if (c.error) { <p class="notice bad" role="alert">{{ c.error }}</p> }
+            <div class="actions">
+              <button class="btn" type="button" (click)="closeClear()" [disabled]="busy()">Cancel</button>
+              <button class="btn ok" type="submit" [disabled]="busy() || !someTicked() || c.typed.trim().toUpperCase() !== 'DELETE'">
+                {{ busy() ? 'Deleting…' : 'Delete ' + tickedCount() + ' setting(s)' }}</button>
+            </div>
+          </form>
+        }
+      </dialog>
       @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }
       <v-state [loading]="store.list.isLoading() && !store.list.value()" [error]="store.list.error()">
@@ -798,6 +836,32 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     .row { display: flex; gap: 10px; flex-wrap: wrap; }
     .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
     .btn.danger:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: #fff; }
+
+    dialog.clear { padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-solid); color: var(--text);
+                   box-shadow: var(--shadow-lg); width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+    dialog.clear::backdrop { background: rgba(15, 23, 42, .45); backdrop-filter: blur(2px); }
+    dialog.clear form { display: grid; gap: 12px; padding: 20px; justify-items: stretch; }
+    dialog.clear h2 { margin: 0; font-size: 17px; color: var(--bad); }
+    dialog.clear p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+    dialog.clear .keep { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); }
+    dialog.clear fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 0; padding: 6px 12px 10px;
+                            display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+    dialog.clear .all { grid-column: 1 / -1; }
+    @media (max-width: 760px) { dialog.clear fieldset { grid-template-columns: 1fr; } }
+    dialog.clear legend { font-size: 13px; font-weight: 600; color: var(--text-2); padding: 0 4px; }
+    dialog.clear .all { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    dialog.clear .opt { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 8px; border-radius: var(--radius-sm); cursor: pointer; }
+    dialog.clear .opt input { margin-top: 3px; }
+    dialog.clear .opt.on { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+    dialog.clear .opt > span { display: grid; gap: 2px; font-size: 13px; }
+    dialog.clear .count { color: var(--text-3); font-weight: 400; margin-left: 6px; }
+    dialog.clear .what { color: var(--text-2); }
+    dialog.clear .then { color: var(--text-3); font-size: 12.5px; }
+    dialog.clear .type { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); max-width: 360px; }
+    dialog.clear .type input { width: 100%; box-sizing: border-box; }
+    dialog.clear .actions { display: flex; justify-content: flex-end; gap: 10px; }
+    dialog.clear .ok { background: var(--bad); border-color: transparent; color: #fff; }
+    dialog.clear .ok:disabled { opacity: .5; cursor: not-allowed; }
   `,
 })
 export class HospitalsPage {
@@ -829,6 +893,63 @@ export class HospitalsPage {
     const mins = (eh * 60 + em) - (sh * 60 + sm);
     if (mins <= 0) return 'the session must end after it starts.';
     return `${rooms} room(s) × ${formatHours(mins)} × ${days} day(s) = ${(rooms * mins * days).toLocaleString()} minutes`;
+  }
+
+  // ── Delete settings (group admin): pick what to clear for every hospital, type DELETE, then every week is recalculated ──
+  CLEAR_OPTIONS = CLEAR_OPTIONS;
+  private clearDlg = viewChild.required<ElementRef<HTMLDialogElement>>('clearDlg');
+  clear = signal<ClearForm | null>(null);
+  counts = signal<SettingsCounts | null>(null);
+  /** Re-read after a checkbox changes: the form object is mutated by ngModel. */
+  private ticks = signal(0);
+  tickedCount = computed(() => { this.ticks(); const c = this.clear(); return c ? CLEAR_OPTIONS.filter(o => c.pick[o.key]).length : 0; });
+  someTicked = computed(() => this.tickedCount() > 0);
+  allTicked = computed(() => this.tickedCount() === CLEAR_OPTIONS.length);
+
+  async openClear(): Promise<void> {
+    this.error.set(null); this.notice.set(null); this.counts.set(null);
+    this.clear.set({ pick: { clinics: false, targets: false, rejectionRules: false, surgeons: false }, typed: '', error: null });
+    this.clearDlg().nativeElement.showModal();
+    // ngModel changes the ticks without a signal: watch the form's change events to refresh the button.
+    this.clearDlg().nativeElement.onchange = () => this.ticks.update(v => v + 1);
+    try { this.counts.set(await firstValueFrom(this.api.get<SettingsCounts>('kpi/settings/counts'))); } catch { /* the counts are only shown */ }
+  }
+  /** A click on the backdrop lands on the dialog itself. (Returns nothing: a false return would cancel every click inside.) */
+  clearOutside(e: MouseEvent): void { if (e.target === this.clearDlg().nativeElement) this.closeClear(); }
+  closeClear(): void { if (this.busy()) return; this.clear.set(null); this.clearDlg().nativeElement.close(); }
+  tickAll(on: boolean): void {
+    const c = this.clear();
+    if (!c) return;
+    for (const o of CLEAR_OPTIONS) c.pick[o.key] = on;
+    this.ticks.update(v => v + 1);
+  }
+  countText(key: ClearKey): string {
+    const n = this.counts();
+    if (!n) return '';
+    switch (key) {
+      case 'clinics': return `· ${n.clinicsA} in list A, ${n.clinicsB} in list B`;
+      case 'targets': return `· ${n.targets} KPI(s) set for the group, ${n.overrides} hospital override(s)`;
+      case 'rejectionRules': return `· ${n.rejectionRules} rule(s)`;
+      case 'surgeons': return `· ${n.surgeons} surgeon(s) across the hospitals`;
+    }
+  }
+
+  async runClear(): Promise<void> {
+    const c = this.clear();
+    if (!c || !this.someTicked() || c.typed.trim().toUpperCase() !== 'DELETE') return;
+    this.busy.set(true); c.error = null;
+    try {
+      await firstValueFrom(this.api.post('kpi/settings/clear', c.pick));
+      const done = CLEAR_OPTIONS.filter(o => c.pick[o.key]).map(o => o.title.toLowerCase());
+      this.busy.set(false);
+      this.closeClear();
+      this.notice.set(`Deleted the ${done.join(', ')} for every hospital. Every week was recalculated.`);
+      this.store.refresh(); this.weeksStore.refresh();
+    } catch (err) {
+      c.error = toApiError(err).message;
+      this.clear.set({ ...c });
+      this.busy.set(false);
+    }
   }
 
   async save(e: Event, f: HospitalForm): Promise<void> {
@@ -863,5 +984,25 @@ export class HospitalsPage {
     finally { this.busy.set(false); }
   }
 }
+
+type ClearKey = 'clinics' | 'targets' | 'rejectionRules' | 'surgeons';
+interface ClearForm { pick: Record<ClearKey, boolean>; typed: string; error: string | null; }
+interface SettingsCounts { clinicsA: number; clinicsB: number; targets: number; overrides: number; rejectionRules: number; surgeons: number; }
+
+/** The Delete settings choices: what each clears, and what the KPIs do without it. */
+const CLEAR_OPTIONS: { key: ClearKey; title: string; what: string; then: string }[] = [
+  { key: 'clinics', title: 'Clinics',
+    what: 'Empties clinic lists A (admission requests) and B (Approval Desk), shared by every hospital.',
+    then: 'With no clinic in scope, no admission request or approval counts: the OPD, ER, booking and insurance KPIs show no data until clinics are added again.' },
+  { key: 'targets', title: 'Baselines and targets',
+    what: "Clears the group's baseline and target of every KPI, and every hospital's own values.",
+    then: 'KPIs still calculate their values but show "No target set": neither on nor off target, and no baseline line on the Trends charts. The Above-target lists fall back to 1 and 3 days.' },
+  { key: 'rejectionRules', title: 'Rejection mapping',
+    what: 'Deletes every rule that gives an insurance rejection its category from the Last Remark.',
+    then: 'Rejections become Unclassified, unless the Approval Desk export has its rejection reasons sheet. A2, the rejection rate, does not change; only its breakdown (B4) does.' },
+  { key: 'surgeons', title: 'Surgeon rosters',
+    what: "Deletes every hospital's surgeon roster.",
+    then: 'No KPI value changes. Doctor rankings and lists show names as the HIS files spell them, and the "not on the surgeon roster" check lists every OPD doctor.' },
+];
 
 function formatHours(mins: number): string { const h = Math.floor(mins / 60), m = mins % 60; return m ? `${h} h ${m} min` : `${h} h`; }

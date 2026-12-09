@@ -14,6 +14,8 @@ public static class Endpoints
     public sealed record WeekUpdate(string? Title, int? ElectiveCasesPerformed, bool ElectiveSet, string? WeekStart, bool WeekAutomatic, KpiWeekEntries? Entries);
     public sealed record SettingsUpdate(string? Hospital, List<string>? ClinicsA, List<string>? ClinicsB, List<string>? Clinics,
         List<KpiTargetDto>? Targets, List<KpiSurgeonDto>? Surgeons, List<KpiRuleDto>? RejectionRules);
+    /// <summary>Which settings to delete (Hospitals page): each true one is cleared for the whole group.</summary>
+    public sealed record SettingsClear(bool Clinics, bool Targets, bool RejectionRules, bool Surgeons);
     public sealed record HospitalUpdate(string? Name, List<string>? OrRooms, string? SessionStart, string? SessionEnd, List<int>? WorkingDays);
     /// <summary>The signed-in user. Hospital: their hospital's slug; null = the group.</summary>
     public sealed record Me(string UserName, string DisplayName, string Role, string? Hospital);
@@ -193,6 +195,13 @@ public static class Endpoints
                 throw AppError.Forbidden("Only a group admin can change the clinic lists and the rejection mapping.");
             return s.SaveSettingsAsync(body.Hospital, body.ClinicsA, body.ClinicsB, body.Clinics, body.Targets, body.Surgeons, body.RejectionRules, ct);
         });
+        // Delete settings: the group admin only, as the clinic lists and the mapping are shared by every hospital. The hospitals stay.
+        kpi.MapGet("/settings/counts", (KpiService s, CancellationToken ct) => s.SettingsCountsAsync(ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPost("/settings/clear", (SettingsClear body, KpiService s, CancellationToken ct) =>
+        {
+            if (!(body.Clinics || body.Targets || body.RejectionRules || body.Surgeons)) throw AppError.Invalid("Choose the settings to delete.");
+            return s.ClearSettingsAsync(body.Clinics, body.Targets, body.RejectionRules, body.Surgeons, ct);
+        }).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapPost("/settings/import/preview", async (HttpRequest req, KpiService s, CancellationToken ct) =>
         {
             var form = await ReadFormAsync(req, ct);
