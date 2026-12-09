@@ -248,6 +248,168 @@ export class KpiCard {
   });
 }
 
+// ── KPI range card: this week and last week on a bar from the baseline to the target ──
+
+const isNum = (v: number | null | undefined): v is number => v !== null && v !== undefined;
+
+interface RangeTick { label: string; value: number; pos: number; }
+/** A label under the bar: one tick, or two that sit too close to be read apart. */
+interface RangeLabel { pos: number; ticks: RangeTick[]; }
+interface RangeScale {
+  /** The shaded zones, in % of the bar: short of the target (worse), from the baseline up to it, and past it. */
+  zones: { cls: string; from: number; to: number }[];
+  ticks: RangeTick[];
+  labels: RangeLabel[];
+  now: number | null; prev: number | null;
+}
+
+/**
+ * The same KPI as <v-kpi-card>, drawn as a range: a bar spanning the baseline, the target, this week and last week,
+ * laid out so that right is always better (reversed for lower-is-better KPIs). Past the target is shaded green, short
+ * of it red. This week is a filled dot (green on target, red off), last week a hollow one, with an arrow between them.
+ */
+@Component({
+  selector: 'v-kpi-range',
+  imports: [KpiInfo],
+  template: `
+    <section class="card kpi">
+      <h3><span class="code">{{ kpi().code }}</span> {{ kpi().name }} <v-kpi-info [kpi]="kpi()" /></h3>
+      <div class="now">
+        <span class="v num">{{ t(kpi().value) }}</span>
+        @if (cmp(); as c) {
+          @if (c.change !== null) {
+            <span class="chg" [class]="'chg ' + (c.direction ?? 'same')" [title]="'Previous week ' + t(c.previous)">
+              {{ arrow(c.direction, c.change) }} {{ chg(c.change) }}</span>
+          }
+        }
+      </div>
+      @if (scale(); as s) {
+        <div class="rng" role="img" [attr.aria-label]="aria()">
+          <div class="track">
+            @for (z of s.zones; track z.cls) { <span class="zone" [class]="'zone ' + z.cls" [style.left.%]="z.from" [style.width.%]="z.to - z.from"></span> }
+          </div>
+          @for (k of s.ticks; track k.label) { <span class="tick" [class.tgt]="k.label !== 'Baseline'" [style.left.%]="k.pos"></span> }
+          @if (s.now !== null && s.prev !== null && Math.abs(s.now - s.prev) >= 4) {
+            <span class="arrow" [class]="'arrow ' + (cmp()?.direction ?? 'same') + (s.now < s.prev ? ' back' : '')"
+                  [style.left.%]="Math.min(s.now, s.prev)" [style.width.%]="Math.abs(s.now - s.prev)"></span>
+          }
+          @if (s.prev !== null) {
+            <span class="mark prev" [style.left.%]="s.prev" [title]="'Last week ' + t(cmp()?.previous ?? null)"></span>
+          }
+          @if (s.now !== null) {
+            <span class="mark this" [class]="'mark this ' + kpi().status" [style.left.%]="s.now" [title]="'This week ' + t(kpi().value)"></span>
+          }
+        </div>
+        <div class="ends" [class.none]="!s.ticks.length">
+          @for (l of s.labels; track l.pos) {
+            <span class="end" [style.left.%]="l.pos" [style.transform]="'translateX(-' + l.pos + '%)'">
+              @for (k of l.ticks; track k.label) { <span [class.tgt]="k.label !== 'Baseline'">{{ k.label }} <strong class="num">{{ t(k.value) }}</strong></span> }
+            </span>
+          }
+        </div>
+      }
+      <p class="legend">
+        <span><i class="dot this" [class]="'dot this ' + kpi().status"></i> This week <strong class="num">{{ t(kpi().value) }}</strong></span>
+        <span><i class="dot prev"></i> Last week <strong class="num">{{ t(cmp()?.previous ?? null) }}</strong></span>
+      </p>
+      <div class="foot"><p class="status" [class]="'status ' + kpi().status">{{ statusText() }}</p></div>
+      <p class="faint basis">{{ basis() }}</p>
+    </section>
+  `,
+  styles: `
+    :host { display: block; height: 100%; }
+    .kpi { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
+    .kpi h3 { margin: 0 0 8px; font-size: 14.5px; line-height: 1.3; min-height: 2.6em; }
+    .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; vertical-align: 1px; }
+    .now { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+    .now .v { font-size: 26px; font-weight: 700; color: var(--text); }
+    .chg { font-size: 13px; font-weight: 600; }
+    .chg.better { color: var(--good); } .chg.worse { color: var(--bad); } .chg.same { color: var(--text-3); }
+
+    .rng { position: relative; height: 40px; margin: 0 8px; }
+    .track { position: absolute; left: 0; right: 0; top: 22px; height: 8px; border-radius: 999px; background: var(--surface-2);
+             box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+    .zone { position: absolute; top: 0; bottom: 0; }
+    .zone.worse { background: color-mix(in srgb, var(--bad) 22%, transparent); }
+    .zone.core { background: linear-gradient(90deg, color-mix(in srgb, var(--bad) 14%, transparent), color-mix(in srgb, var(--good) 22%, transparent)); }
+    .zone.beyond { background: color-mix(in srgb, var(--good) 30%, transparent); }
+    .tick { position: absolute; top: 17px; width: 2px; height: 18px; margin-left: -1px; background: var(--text-3); border-radius: 1px; }
+    .tick.tgt { background: var(--accent-strong); }
+    .mark { position: absolute; top: 26px; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; box-sizing: border-box; cursor: default; }
+    .mark.prev { border: 2px solid var(--text-3); background: var(--surface-solid); }
+    .mark.this { background: var(--chart-1); border: 2px solid var(--surface-solid); box-shadow: 0 0 0 1px var(--border-strong); width: 16px; height: 16px; margin: -8px 0 0 -8px; }
+    .mark.this.on { background: var(--good); } .mark.this.off { background: var(--bad); }
+    .arrow { position: absolute; top: 8px; height: 2px; background: currentColor; color: var(--text-3); }
+    .arrow::after { content: ''; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-right: 0; border-left: 7px solid currentColor; }
+    .arrow.back::after { right: auto; left: -1px; border-left: 0; border-right: 7px solid currentColor; }
+    .arrow.better { color: var(--good); } .arrow.worse { color: var(--bad); }
+
+    .ends { position: relative; height: 32px; margin: 2px 8px 6px; }
+    .ends.none { height: 0; margin-bottom: 10px; }
+    .end { position: absolute; top: 0; display: flex; gap: 14px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; line-height: 1.3; }
+    .end > span { display: grid; }
+    .end strong { font-size: 13px; color: var(--text); }
+    .end .tgt strong { color: var(--accent-strong); }
+
+    .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend strong { color: var(--text); font-variant-numeric: tabular-nums; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; }
+    .dot.this { background: var(--chart-1); } .dot.this.on { background: var(--good); } .dot.this.off { background: var(--bad); }
+    .dot.prev { border: 2px solid var(--text-3); }
+
+    .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+    .status { margin: 0; font-weight: 600; font-size: 13px; }
+    .status.on { color: var(--good); } .status.off { color: var(--bad); } .status.none, .status.nodata { color: var(--text-3); }
+    .basis { margin: 6px 0 0; font-size: 12px; min-height: 2.8em; }
+  `,
+})
+export class KpiRange extends KpiCard {
+  Math = Math;
+
+  scale = computed<RangeScale | null>(() => {
+    const k = this.kpi();
+    const now = k.value, prev = this.cmp()?.previous ?? null, b = k.baseline, tg = k.target;
+    const all = [now, prev, b, tg].filter(isNum);
+    if (!all.length) return null;
+    let mn = Math.min(...all), mx = Math.max(...all);
+    const pad = (mx - mn) * 0.06 || Math.abs(mx) * 0.1 || 1;
+    mn -= pad; mx += pad;
+    const rev = k.better === 'lower';
+    const pos = (v: number) => ((rev ? mx - v : v - mn) / (mx - mn)) * 100;
+
+    const zones: RangeScale['zones'] = [];
+    if (isNum(tg) && k.better !== 'none') {
+      const tp = pos(tg), bp = isNum(b) ? pos(b) : null;
+      if (bp !== null && bp < tp) {
+        zones.push({ cls: 'worse', from: 0, to: bp }, { cls: 'core', from: bp, to: tp });
+      } else zones.push({ cls: 'worse', from: 0, to: tp });
+      zones.push({ cls: 'beyond', from: tp, to: 100 });
+    }
+
+    const ticks: RangeTick[] = [];
+    if (isNum(b) && isNum(tg) && b === tg) ticks.push({ label: 'Baseline and target', value: b, pos: pos(b) });
+    else {
+      if (isNum(b)) ticks.push({ label: 'Baseline', value: b, pos: pos(b) });
+      if (isNum(tg)) ticks.push({ label: 'Target', value: tg, pos: pos(tg) });
+    }
+    ticks.sort((x, y) => x.pos - y.pos);
+    const labels: RangeLabel[] = ticks.length === 2 && ticks[1].pos - ticks[0].pos < 30
+      ? [{ pos: (ticks[0].pos + ticks[1].pos) / 2, ticks }]
+      : ticks.map(x => ({ pos: x.pos, ticks: [x] }));
+
+    return { zones, ticks, labels, now: isNum(now) ? pos(now) : null, prev: isNum(prev) ? pos(prev) : null };
+  });
+
+  aria = computed(() => {
+    const k = this.kpi();
+    const parts = [`This week ${this.t(k.value)}`, `last week ${this.t(this.cmp()?.previous ?? null)}`];
+    if (isNum(k.baseline)) parts.push(`baseline ${this.t(k.baseline)}`);
+    if (isNum(k.target)) parts.push(`target ${this.t(k.target)}`);
+    return `${k.name}: ${parts.join(', ')}`;
+  });
+}
+
 // ── File drop zone ────────────────────────────────────────────────────────────
 
 export const ACCEPT = ['.xls', '.xlsx', '.csv'];

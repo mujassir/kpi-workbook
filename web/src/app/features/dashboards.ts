@@ -13,7 +13,7 @@ import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { BarRow, CHARTS, ChartSeries } from '../shared/charts';
 import { Download } from '../shared/download';
-import { KpiCard, KpiInfo, Spark, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
+import { KpiCard, KpiInfo, KpiRange, Spark, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
 import { Col, UI } from '../shared/ui';
 
 export type View = 'overview' | 'opd' | 'er' | 'booking' | 'intraop' | 'supporting' | 'cancellations' | 'rejections' | 'above' | 'checks';
@@ -33,13 +33,25 @@ const TITLES: Record<View, { title: string; purpose: string }> = {
 
 const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate * 100;
 
+const TILES_KEY = 'kpi.tileView';
+const TILE_VIEWS: View[] = ['overview', 'opd', 'er', 'booking', 'intraop', 'supporting'];
+function readTiles(): 'tiles' | 'range' {
+  try { return localStorage.getItem(TILES_KEY) === 'range' ? 'range' : 'tiles'; } catch { return 'tiles'; }
+}
+
 /** Every dashboard of the selected hospital and week (the pickers at the top). Which one comes from the route. */
 @Component({
   selector: 'v-dashboard',
-  imports: [RouterLink, KpiCard, KpiInfo, Spark, Download, ...CHARTS, ...UI],
+  imports: [RouterLink, KpiCard, KpiInfo, KpiRange, Spark, Download, ...CHARTS, ...UI],
   template: `
     <v-page [title]="pageTitle()" [purpose]="purpose()">
       <ng-container actions>
+        @if (hasTiles()) {
+          <div class="seg" role="group" aria-label="KPI view">
+            <button type="button" [class.on]="tiles() === 'tiles'" [attr.aria-pressed]="tiles() === 'tiles'" (click)="setTiles('tiles')">Tiles</button>
+            <button type="button" [class.on]="tiles() === 'range'" [attr.aria-pressed]="tiles() === 'range'" (click)="setTiles('range')">Range</button>
+          </div>
+        }
         @if (store.result.value(); as r) {
           @if (view() === 'overview') {
             <v-download [url]="API + '/kpi/weeks/' + r.week.id + '/export'" label="Download Excel output" preparing="Preparing the workbook…" fallbackName="OR Performance.xlsx" />
@@ -58,7 +70,9 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
             @case ('overview') {
               <h2 class="sec">Headline KPIs</h2>
               <div class="grid kpis">
-                @for (k of group(r, 'A'); track k.code) { <v-kpi-card [kpi]="k" [cmp]="c(k.code)" /> }
+                @for (k of group(r, 'A'); track k.code) {
+                  @if (tiles() === 'range') { <v-kpi-range [kpi]="k" [cmp]="c(k.code)" /> } @else { <v-kpi-card [kpi]="k" [cmp]="c(k.code)" /> }
+                }
               </div>
               <section class="card" style="margin-top:16px">
                 <h2>Every KPI — this week against the previous week</h2>
@@ -89,7 +103,7 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
             }
             @case ('opd') {
               <div class="grid kpis">
-                @for (code of ['A1', 'A2', 'A3', 'A4', 'A5']; track code) { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> }
+                @for (code of ['A1', 'A2', 'A3', 'A4', 'A5']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
@@ -133,7 +147,7 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
               </div>
             }
             @case ('er') {
-              <div class="grid kpis"><v-kpi-card [kpi]="k(r, 'A8')" [cmp]="c('A8')" /></div>
+              <div class="grid kpis">@if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, 'A8')" [cmp]="c('A8')" /> } @else { <v-kpi-card [kpi]="k(r, 'A8')" [cmp]="c('A8')" /> }</div>
               <section class="card" style="margin-top:14px">
                 <h2>ER requests that reached surgery within 14 days, by clinic</h2>
                 <v-table [rows]="r.er.clinics" [columns]="requestCols('Reached surgery')" caption="ER by clinic"
@@ -142,7 +156,7 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
             }
             @case ('booking') {
               <div class="grid kpis">
-                @for (code of ['A6', 'A7', 'D6']; track code) { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> }
+                @for (code of ['A6', 'A7', 'D6']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
@@ -170,7 +184,9 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
                   @if (auth.isAdmin()) { <a routerLink="/settings/hospitals">Set them in Settings → Hospitals</a>. } @else { Ask an administrator to set them. }</p>
               }
               <div class="grid kpis">
-                @for (x of group(r, 'C'); track x.code) { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
+                @for (x of group(r, 'C'); track x.code) {
+                  @if (tiles() === 'range') { <v-kpi-range [kpi]="x" [cmp]="c(x.code)" /> } @else { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
+                }
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
@@ -192,11 +208,11 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
             @case ('supporting') {
               <h2 class="sec">Supporting KPIs</h2>
               <div class="grid kpis">
-                @for (x of group(r, 'D'); track x.code) { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
+                @for (x of group(r, 'D'); track x.code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="x" [cmp]="c(x.code)" /> } @else { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> } }
               </div>
               <h2 class="sec">Data quality</h2>
               <div class="grid kpis">
-                @for (x of group(r, 'B'); track x.code) { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
+                @for (x of group(r, 'B'); track x.code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="x" [cmp]="c(x.code)" /> } @else { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> } }
               </div>
             }
             @case ('cancellations') {
@@ -254,6 +270,10 @@ const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate *
     </v-page>
   `,
   styles: `
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
+    .seg button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 13px; color: var(--text-2); }
+    .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .sec { font-size: 16px; margin: 18px 0 12px; }
     .sec:first-of-type { margin-top: 0; }
     .grid.kpis { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-auto-rows: 1fr; align-items: stretch; }
@@ -298,6 +318,14 @@ export class Dashboard {
   statusWord = (k: KpiValue) => k.status === 'on' ? 'On target' : k.status === 'off' ? 'Off target' : k.status === 'nodata' ? 'No data' : k.better === 'none' ? 'Monitored' : 'No target';
   pctFmt = (v: number): string => `${formatDec(String(v), 0)}%`;
   pctFmt2 = (v: number): string => `${formatDec(String(v), 1)}%`;
+  /** The dashboards with KPI tiles, which offer the Tiles | Range switch. */
+  hasTiles = computed(() => TILE_VIEWS.includes(this.view()));
+  /** Tiles or range cards for the KPI tiles of every dashboard; remembered in this browser. */
+  tiles = signal<'tiles' | 'range'>(readTiles());
+  setTiles(v: 'tiles' | 'range'): void {
+    this.tiles.set(v);
+    try { localStorage.setItem(TILES_KEY, v); } catch { /* storage unavailable */ }
+  }
   rateSeries: ChartSeries[] = [{ name: 'Rate', color: 'var(--chart-1)' }];
   rejSeries: ChartSeries[] = [{ name: 'Rejection rate', color: 'var(--chart-2)' }];
 
