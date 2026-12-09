@@ -11,6 +11,7 @@ import { WeekStore } from '../core/week';
 import { KpiDrop, kpiText } from '../shared/kpi';
 import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
+import { ABOUT } from '../shared/about';
 
 interface RuleMismatch { approvalNo: string | null; remark: string; workbookCategory: string; mappingCategory: string | null; }
 interface Preview {
@@ -33,9 +34,33 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
 /** Load the settings from a WDS workbook: preview every difference against the current settings, then update or discard. */
 @Component({
   selector: 'v-settings-import',
-  imports: [FormsModule, RouterLink, KpiDrop, ...UI],
+  imports: [FormsModule, RouterLink, KpiDrop, ...ABOUT, ...UI],
   template: `
     <v-page title="Import from the WDS workbook" purpose="Load the clinics (list A), a hospital's surgeon roster and the baselines and targets from a WDS weekly KPI workbook (ORT002_….xlsx). Nothing changes until you choose Update.">
+      <ng-container actions><v-about-btn label="How the import works" [(open)]="about" /></ng-container>
+      <v-about heading="How the import works" [(open)]="about">
+        <h3>What it reads</h3>
+        <p>A WDS weekly KPI workbook (ORT002_….xlsx). Nothing is stored until you choose <strong>Update</strong>.</p>
+        <ul>
+          <li><strong>Settings</strong> tab: the clinics in scope (list A) and the surgeon roster (surgeon name, employee #, specialty, name in the reports).</li>
+          <li><strong>KPI Ref</strong> tab: each KPI's baseline and target.</li>
+          <li><strong>Rejection Reasons</strong> tab: the categories chosen by hand, used only for the rejection mapping check.</li>
+        </ul>
+        <p>A tab the workbook doesn't have leaves that section as it is.</p>
+        <h3>The preview</h3>
+        <ul>
+          <li>Every section is compared with the current settings: added, removed and changed rows are coloured. Tick the sections to update.</li>
+          <li><strong>Workbook of</strong> picks the hospital whose surgeon roster is replaced.</li>
+          <li><strong>Baselines and targets go to</strong> the group (every hospital), or to that hospital only, as its own values.</li>
+        </ul>
+        <h3>What Update does</h3>
+        <ul>
+          <li>Each ticked section is <strong>replaced</strong> with the workbook's, not merged: clinics or surgeons only in the current settings are removed.
+            A KPI the workbook doesn't list keeps its current baseline and target.</li>
+          <li>Clinic list A is shared by every hospital. Every affected week is recalculated.</li>
+        </ul>
+        <p class="faint">List B clinics and the rejection mapping rules are never imported. The rejection mapping check lists the rejections where the current rules give another category than the workbook, so you can fix the rules on the Rejection mapping page.</p>
+      </v-about>
       @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }
 
@@ -196,6 +221,7 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
   `,
 })
 export class SettingsImportPage {
+  about = signal(false);
   private api = inject(Api);
   private ask = inject(Confirm);
   private store = inject(WeekStore);

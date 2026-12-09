@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -12,6 +12,7 @@ import { WeekStore } from '../core/week';
 import { dmy } from '../shared/kpi';
 import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
+import { ABOUT } from '../shared/about';
 
 /**
  * Shared by the settings pages: load, and save one section (the server recalculates the weeks).
@@ -93,11 +94,29 @@ function move<T>(list: T[], i: number, by: number): void {
 
 @Component({
   selector: 'v-settings-clinics',
-  imports: [FormsModule, ...UI],
+  imports: [FormsModule, ...ABOUT, ...UI],
   template: `
     <v-page title="Clinics" purpose="The surgical clinics in scope, the same for every hospital (ORT001 specification, Rules &amp; Lists). Rows of other clinics are left out of every KPI.">
-      <ng-container actions><button class="btn primary" type="button" (click)="add()" [disabled]="busy()">Add clinic</button></ng-container>
+      <ng-container actions><v-about-btn label="How the clinic lists are used" [(open)]="about" /><button class="btn primary" type="button" (click)="add()" [disabled]="busy()">Add clinic</button></ng-container>
       ${BAR}
+      <v-about heading="How the clinic lists are used" [(open)]="about">
+        <h3>What they do</h3>
+        <p>The two lists decide which rows count. They are the same for every hospital: saving them recalculates every week of every hospital.
+          A name matches when it is spelled the same, ignoring capitals and extra spaces.</p>
+        <ul>
+          <li><strong>List A · admission requests</strong>: clinic names as the admission requests export writes <em>Clinic Name</em>.
+            Only requests from these clinics count in the KPIs built on the admission requests (OPD and ER requests, lead times, OR reservation, conversion, surgeries done in the week),
+            and the OPD consultations entered on a week are matched to these clinics (A1).</li>
+          <li><strong>List B · Approval Desk</strong>: clinic names as the Approval Desk report writes them, e.g. "8-UROLOGY CLINIC". The number in front is ignored.
+            Only approvals from these clinics count in A2 (insurance rejection rate), D2 (approval rate), D3 (pending rate) and the insurance rejection breakdowns.</li>
+        </ul>
+        <h3>When a clinic is missing or removed</h3>
+        <ul>
+          <li>Its rows are left out of every KPI the list feeds, so totals and rates change. Nothing warns about it.</li>
+          <li>Each list needs at least one clinic before it can be saved.</li>
+        </ul>
+        <p class="faint">The order of the list doesn't affect the reports. List A can also be loaded from a WDS workbook on the Import page; list B can't.</p>
+      </v-about>
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         <section class="card">
           <div class="seg" role="tablist" aria-label="Clinic list">
@@ -130,6 +149,7 @@ function move<T>(list: T[], i: number, by: number): void {
   styles: STYLES + ` tr.new td { background: var(--accent-soft); } .seg { margin-bottom: 10px; }`,
 })
 export class ClinicsPage extends SettingsSection {
+  about = signal(false);
   list = signal<'A' | 'B'>('A');
   lists: Record<'A' | 'B', { key: number; name: string; added?: boolean }[]> = { A: [], B: [] };
   private next = 0;
@@ -162,11 +182,33 @@ export class ClinicsPage extends SettingsSection {
 
 @Component({
   selector: 'v-settings-targets',
-  imports: [FormsModule, ...UI],
+  imports: [FormsModule, ...ABOUT, ...UI],
   template: `
     <v-page title="Baselines and targets" purpose="Set once for the group; a hospital may override any value. Blank on a hospital = the group's value applies.">
-      <ng-container actions>${SCOPE_BAR}</ng-container>
+      <ng-container actions>${SCOPE_BAR}<v-about-btn label="How targets are used" [(open)]="about" /></ng-container>
       ${BAR}
+      <v-about heading="How baselines and targets are used" [(open)]="about">
+        <h3>What they do</h3>
+        <ul>
+          <li><strong>Target</strong>: decides each KPI's status. A KPI is <em>on target</em> when its value meets the target in its better direction
+            (at or above it when higher is better, at or below it when lower is better); otherwise it is <em>off target</em>, with the gap shown. The status colours the KPI cards and the group overview.</li>
+          <li><strong>Baseline</strong>: the starting point to compare against. It is shown on the KPI cards and as a line on the Trends charts; no calculation uses it.</li>
+          <li>Three targets also set limits in the reports:
+            <strong>A3</strong> and <strong>A4</strong> decide which OPD cases appear on the Above-target cases page (1 and 3 days when blank),
+            and <strong>C6</strong> sets the "within N min" share shown with the turnover time.</li>
+        </ul>
+        <h3>Group and hospital values</h3>
+        <ul>
+          <li>The <strong>Group</strong> values apply to every hospital. Choose a hospital with the buttons above to override any value for it alone; an empty box follows the group's value, shown in grey.</li>
+          <li>The group overview colours each hospital against its own target, and the group total against the group's target.</li>
+        </ul>
+        <h3>When a value is blank</h3>
+        <ul>
+          <li>No target: the KPI shows "No target set" and is neither on nor off target. Its value is still calculated.</li>
+          <li>Monitored KPIs have no better direction, so they take no target.</li>
+        </ul>
+        <p class="faint">Percentages are entered as percent (80 for 80%), lead times in days, durations in minutes. Saving recalculates the weeks. Baselines and targets can also be loaded from a WDS workbook on the Import page.</p>
+      </v-about>
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         <section class="card">
           <p class="muted">@if (scope()) { <strong>{{ scopeName() }}</strong>: the grey value in each box is the group's, which applies while the box is empty. Type a value only where this hospital differs; it is highlighted and kept as this hospital's own. Clear the box to follow the group again. }
@@ -209,6 +251,7 @@ export class ClinicsPage extends SettingsSection {
   `,
 })
 export class TargetsPage extends SettingsSection {
+  about = signal(false);
   groupScope = true;
   targets: TargetDto[] = [];
   groups = ['A', 'B', 'C', 'D'];
@@ -244,11 +287,27 @@ export class TargetsPage extends SettingsSection {
 
 @Component({
   selector: 'v-settings-rules',
-  imports: [FormsModule, ...UI],
+  imports: [FormsModule, ...ABOUT, ...UI],
   template: `
     <v-page title="Rejection reason mapping" purpose="Gives each insurance rejection its category from the Approval Desk &quot;Last Remark&quot;.">
-      <ng-container actions><button class="btn primary" type="button" (click)="add()" [disabled]="busy()">Add rule</button></ng-container>
+      <ng-container actions><v-about-btn label="How the mapping is used" [(open)]="about" /><button class="btn primary" type="button" (click)="add()" [disabled]="busy()">Add rule</button></ng-container>
       ${BAR}
+      <v-about heading="How the rejection mapping is used" [(open)]="about">
+        <h3>What it does</h3>
+        <p>Every insurance rejection (a Disapproved approval from a list B clinic) gets one category: Policy, Medical, Technical or Unclassified. The category is found in this order:</p>
+        <ol>
+          <li>The rejection reasons sheet of the Approval Desk export (AdmissionRequestNo + Category), when the file has it.</li>
+          <li>Otherwise, the first rule, top to bottom, whose phrase the Last Remark contains. Capitals, extra spaces and invisible characters are ignored.</li>
+          <li>Otherwise, <strong>Unclassified</strong>.</li>
+        </ol>
+        <p>The category feeds <strong>B4 · Insurance rejection categories</strong> and the Category column of the rejection list. The rules are the same for every hospital.</p>
+        <h3>When there are no rules, or a remark matches none</h3>
+        <ul>
+          <li>Those rejections are Unclassified. A2, the rejection rate, doesn't change: the categories only split it, and always add up to it.</li>
+          <li>When the export has no rejection reasons sheet, the data checks mark the unclassified rejections as TO DO.</li>
+        </ul>
+        <p class="faint">The Import page checks these rules against the categories chosen by hand in a WDS workbook and lists the rejections where they differ. The rules themselves are never imported.</p>
+      </v-about>
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         <section class="card">
           <p class="muted">A rule matches when the remark <strong>contains</strong> its phrase (capitals, extra spaces and invisible characters are ignored).
@@ -284,6 +343,7 @@ export class TargetsPage extends SettingsSection {
   styles: STYLES,
 })
 export class RulesPage extends SettingsSection {
+  about = signal(false);
   CATEGORIES = REJECTION_CATEGORIES;
   rules: RuleDto[] = [];
   move = move;
@@ -309,14 +369,39 @@ export class RulesPage extends SettingsSection {
 
 interface SurgeonForm { index: number | null; displayName: string; reportName: string; specialty: string; employeeNo: string; }
 
-/** The roster as a read-only grid; add and edit in the form on top. Every change is saved at once (order matters for ties). */
+/** The roster as a read-only grid; add and edit in the form on top. Every change is saved at once. */
 @Component({
   selector: 'v-settings-surgeons',
-  imports: [FormsModule, ...UI],
+  imports: [FormsModule, ...ABOUT, ...UI],
   template: `
-    <v-page title="Surgeon roster" purpose="Each hospital's surgeons, shown in its doctor rankings. &quot;Name in the reports&quot; is how the admission and approval files spell the doctor.">
-      <ng-container actions>${SCOPE_BAR}<button class="btn primary" type="button" (click)="startAdd()" [disabled]="busy() || !!form">Add surgeon</button></ng-container>
+    <v-page [title]="'Surgeon roster' + (scopeName() ? ' · ' + scopeName() : '')" purpose="Each hospital's surgeons and the name the reports show for them. It changes no KPI value.">
+      <ng-container actions><v-about-btn label="How the roster is used" [(open)]="about" /><button class="btn primary" type="button" (click)="startAdd()" [disabled]="busy() || !!form">Add surgeon</button></ng-container>
       ${BAR}
+
+      <v-about heading="How the roster is used" [(open)]="about">
+          <h3>What it does</h3>
+          <p>Each hospital has its own roster. Every entry pairs a <strong>Surgeon</strong> name (e.g. "Dr. Hammad Akram") with a <strong>Name in the reports</strong>, which is how the admission and approval files spell that doctor.
+            When a week is calculated, each doctor in the files is looked up in the roster:</p>
+          <ul>
+            <li>If the name matches, the reports show the roster's surgeon name.</li>
+            <li>If it doesn't match, the reports show the name exactly as it appears in the file.</li>
+          </ul>
+          <p>The lookup feeds these places:</p>
+          <ol>
+            <li><strong>B2 · Doctors by OPD admission requests</strong> on the OPD dashboard.</li>
+            <li><strong>Insurance rejection by doctor</strong> and the Doctor column of the rejection list.</li>
+            <li>The <strong>above-target lead-time lists</strong> (request → anaesthesia clearance, clearance → OR reservation), which name each case's doctor.</li>
+            <li>A data check, <strong>"OPD doctors not on the surgeon roster"</strong>. It is marked INFO and only counts those doctors: their cases count in every total.</li>
+          </ol>
+          <p>The cancellation sheets don't use the roster: their Surgeon column is shown exactly as the cancellation form has it.</p>
+          <h3>If a hospital has no surgeons</h3>
+          <ul>
+            <li>Every KPI value, total and target status stays the same. Nothing is filtered by the roster.</li>
+            <li>The doctor rankings and lists still fill in, with the names as the HIS files spell them, which may be harder to read.</li>
+            <li>The "not on the surgeon roster" check counts every OPD doctor in the week. It is information, not an error.</li>
+          </ul>
+          <p class="faint">Specialty and Employee # are for your reference: they aren't shown in the reports. The order of the list doesn't affect the reports either.</p>
+      </v-about>
 
       @if (form; as f) {
         <section class="card form">
@@ -342,7 +427,7 @@ interface SurgeonForm { index: number | null; displayName: string; reportName: s
         <section class="card">
           <div class="tools">
             <input class="search" type="search" [(ngModel)]="query" placeholder="Search name, report name, specialty or employee #" aria-label="Search surgeons" />
-            <span class="faint">{{ query.trim() ? shown().length + ' of ' + surgeons.length : surgeons.length }} surgeons · the order breaks ties in the rankings · changes are saved at once</span>
+            <span class="faint">{{ query.trim() ? shown().length + ' of ' + surgeons.length : surgeons.length }} surgeons · changes are saved at once</span>
           </div>
           <div style="overflow-x:auto">
             <table class="tg roster">
@@ -362,7 +447,7 @@ interface SurgeonForm { index: number | null; displayName: string; reportName: s
                       <button class="icon del" type="button" (click)="remove(r.i)" [disabled]="busy()" title="Delete" [attr.aria-label]="'Delete ' + r.s.displayName">✕</button>
                     </td>
                   </tr>
-                } @empty { <tr><td colspan="6" class="faint">{{ query.trim() ? 'No surgeon matches the search.' : 'No surgeons: the doctor rankings will be empty.' }}</td></tr> }
+                } @empty { <tr><td colspan="6" class="faint">{{ query.trim() ? 'No surgeon matches the search.' : 'No surgeons: the reports show each doctor as the files spell the name.' }}</td></tr> }
               </tbody>
             </table>
           </div>
@@ -395,10 +480,16 @@ export class SurgeonsPage extends SettingsSection {
   surgeons: SurgeonDto[] = [];
   constructor() {
     super();
-    // The roster belongs to a hospital: start on the one chosen in the app.
-    effect(() => { const h = this.hospitals.slug(); if (h && this.scope() === null) this.scope.set(h); });
+    // The roster belongs to a hospital: the one chosen in the header tabs, as on the dashboards.
+    effect(() => {
+      const h = this.hospitals.slug();
+      if (h && h !== untracked(this.scope)) { this.scope.set(h); this.form = null; this.query = ''; this.error.set(null); this.notice.set(null); }
+    });
   }
   form: SurgeonForm | null = null;
+  scopeName = computed(() => this.hospitals.list.value()?.find(h => h.slug === this.scope())?.name ?? '');
+  /** Whether the "How the roster is used" panel is open. */
+  about = signal(false);
   query = '';
   protected fill(s: Settings): void { this.surgeons = s.surgeons.map(x => ({ ...x })); }
 
@@ -448,7 +539,7 @@ export class SurgeonsPage extends SettingsSection {
 
   async remove(i: number): Promise<void> {
     const s = this.surgeons[i];
-    if (!await this.ask.ask({ title: `Delete ${s.displayName}?`, message: 'They are taken off the surgeon roster and no longer appear in the doctor rankings. Every week is recalculated.', ok: 'Delete', danger: true })) return;
+    if (!await this.ask.ask({ title: `Delete ${s.displayName}?`, message: 'They are taken off the surgeon roster. The reports then show them as the files spell the name. Every week is recalculated.', ok: 'Delete', danger: true })) return;
     if (await this.saveList(this.surgeons.filter((_, j) => j !== i), `Deleted ${s.displayName}. The hospital's weeks were recalculated.`)) {
       if (this.form?.index === i) this.form = null;
       else if (this.form?.index != null && this.form.index > i) this.form.index--;
@@ -679,7 +770,12 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
                   }
                 </fieldset>
                 <p class="faint">Staffed time per week: {{ staffed(f) }}</p>
-                <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save ' + (f.name || 'hospital') }}</button>
+                <div class="row">
+                  <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save ' + (f.name || 'hospital') }}</button>
+                  @if (auth.isAdmin() && weeks(f.slug)) {
+                    <button class="btn danger" type="button" (click)="deleteWeeks(f)" [disabled]="busy()">Delete all {{ weeks(f.slug) }} week(s)</button>
+                  }
+                </div>
               </form>
             </section>
           }
@@ -699,10 +795,14 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     .days legend { font-size: 13px; font-weight: 600; padding: 0 4px; color: var(--text-2); }
     .days label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
     form > p { margin: 0; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+    .btn.danger:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: #fff; }
   `,
 })
 export class HospitalsPage {
   private api = inject(Api);
+  private ask = inject(Confirm);
   auth = inject(Auth);
   store = inject(HospitalStore);
   private weeksStore = inject(WeekStore);
@@ -740,6 +840,24 @@ export class HospitalsPage {
         workingDays: f.days.map((on, i) => on ? i : -1).filter(i => i >= 0),
       }));
       this.notice.set(`Saved ${h.name}. Its weeks were recalculated.`);
+      this.store.refresh(); this.weeksStore.refresh();
+    } catch (err) { this.error.set(toApiError(err).message); }
+    finally { this.busy.set(false); }
+  }
+
+  /** Every week of the hospital, with its patient rows and uploaded files. The hospital and its settings stay. */
+  async deleteWeeks(f: HospitalForm): Promise<void> {
+    const name = this.store.list.value()?.find(h => h.slug === f.slug)?.name ?? f.slug, n = this.weeks(f.slug);
+    if (!await this.ask.ask({
+      title: `Delete all ${n} week(s) of ${name}?`,
+      message: `Every week of ${name} is deleted: its uploaded files, patient rows and results, so its dashboards, trends and data checks become empty. `
+        + `${name} itself, its OR sessions, surgeon roster, target overrides and users stay. This cannot be undone.`,
+      ok: 'Delete all weeks', danger: true, typeToConfirm: name,
+    })) return;
+    this.busy.set(true); this.error.set(null); this.notice.set(null);
+    try {
+      const r = await firstValueFrom(this.api.delete<{ deleted: number }>(`hospitals/${f.slug}/weeks`));
+      this.notice.set(`Deleted ${r.deleted} week(s) of ${name}.`);
       this.store.refresh(); this.weeksStore.refresh();
     } catch (err) { this.error.set(toApiError(err).message); }
     finally { this.busy.set(false); }

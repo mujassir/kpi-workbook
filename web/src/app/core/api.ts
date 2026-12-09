@@ -25,5 +25,5 @@ export class Api {
   }
   patch<T>(path: string, body: unknown): Observable<T> { return this.http.patch<T>(`${API}/${path}`, body); }
   put<T>(path: string, body: unknown): Observable<T> { return this.http.put<T>(`${API}/${path}`, body); }
-  delete(path: string): Observable<void> { return this.http.delete<void>(`${API}/${path}`); }
+  delete<T = void>(path: string): Observable<T> { return this.http.delete<T>(`${API}/${path}`); }
 }

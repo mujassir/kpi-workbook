@@ -199,7 +199,8 @@ export class Shell {
   hospitalPicker = computed(() => {
     if (!this.auth.isGroup()) return false;
     const u = this.url();
-    return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new');
+    return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new')
+      || u.startsWith('/settings/surgeons');
   });
   /** A hospital user sees their hospital's name in the header instead of tabs. */
   ownHospital = computed(() => this.auth.hospital() ? this.hospitals.current()?.name ?? '' : '');

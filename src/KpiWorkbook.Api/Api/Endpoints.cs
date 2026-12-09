@@ -86,6 +86,13 @@ public static class Endpoints
             return s.SaveHospitalAsync(slug, a.IsGroupAdmin ? body.Name : null, body.OrRooms, body.SessionStart, body.SessionEnd, body.WorkingDays, ct);
         }).RequireAuthorization();
 
+        // Every week of a hospital, with its patient rows and uploaded files: whoever may delete its weeks (an admin of it).
+        api.MapDelete("/hospitals/{slug}/weeks", async (string slug, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
+        {
+            Access.Of(user).CheckDeleteWeek(slug);
+            return Results.Json(new { deleted = await s.DeleteHospitalWeeksAsync(slug, ct) });
+        }).RequireAuthorization();
+
         // ── Weeks ──
         var kpi = api.MapGroup("/kpi").RequireAuthorization();
         kpi.MapGet("/weeks", (string? hospital, ClaimsPrincipal user, KpiService s, CancellationToken ct) => s.ListAsync(Access.Of(user).Read(hospital), ct));

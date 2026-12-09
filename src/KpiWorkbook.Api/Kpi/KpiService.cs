@@ -274,6 +274,32 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         await RecalculateHospitalAsync(week.HospitalId, ct);
     }
 
+    /// <summary>
+    /// Deletes every week of a hospital: its rows from the three files, its results and its uploaded files. The hospital,
+    /// its settings (OR sessions, surgeon roster, target overrides) and its users stay. Returns the number of weeks deleted.
+    /// </summary>
+    public async Task<int> DeleteHospitalWeeksAsync(string slug, CancellationToken ct)
+    {
+        var h = await HospitalAsync(slug, ct);
+        var ids = await db.KpiWeeks.Where(w => w.HospitalId == h.Id).Select(w => w.Id).ToListAsync(ct);
+        if (ids.Count == 0) return 0;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.KpiAdmissionRows.Where(r => ids.Contains(r.WeekId)).ExecuteDeleteAsync(ct);
+            await db.KpiApprovalRows.Where(r => ids.Contains(r.WeekId)).ExecuteDeleteAsync(ct);
+            await db.KpiCancellationRows.Where(r => ids.Contains(r.WeekId)).ExecuteDeleteAsync(ct);
+            await db.KpiWeeks.Where(w => w.HospitalId == h.Id).ExecuteDeleteAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        foreach (var id in ids)
+        {
+            var dir = Path.Combine(paths.Uploads, id.ToString());
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+        db.ChangeTracker.Clear();
+        return ids.Count;
+    }
+
     /// <summary>The week's stored result as JSON (calculated when something changed), for the dashboards.</summary>
     public async Task<string> ResultJsonAsync(Guid id, CancellationToken ct)
     {

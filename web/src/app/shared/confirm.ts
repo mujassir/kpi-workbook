@@ -8,6 +8,8 @@ export interface ConfirmOptions {
   ok: string;
   /** A destructive action: the confirming button is red. */
   danger?: boolean;
+  /** For what cannot be undone: the confirming button stays off until this text is typed (capitals and spaces at the ends ignored). */
+  typeToConfirm?: string;
 }
 interface Open extends ConfirmOptions { resolve: (yes: boolean) => void; }
 
@@ -42,10 +44,15 @@ export class Confirm {
           <div class="body">
             <h2 id="confirm-title">{{ o.title }}</h2>
             <p id="confirm-text">{{ o.message }}</p>
+            @if (o.typeToConfirm) {
+              <label class="type"><span>Type <strong>{{ o.typeToConfirm }}</strong> to confirm</span>
+                <input type="text" autocomplete="off" spellcheck="false" [value]="typed()" (input)="typed.set($any($event.target).value)"
+                       (keydown.enter)="matches(o) && confirm.close(true)" /></label>
+            }
           </div>
           <div class="actions">
             <button #no class="btn" type="button" (click)="confirm.close(false)">Cancel</button>
-            <button class="btn ok" [class.primary]="!o.danger" type="button" (click)="confirm.close(true)">{{ o.ok }}</button>
+            <button class="btn ok" [class.primary]="!o.danger" type="button" [disabled]="!matches(o)" (click)="confirm.close(true)">{{ o.ok }}</button>
           </div>
         </div>
       }
@@ -65,17 +72,24 @@ export class Confirm {
     .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
     .danger .ok { background: var(--bad); border-color: transparent; color: #fff; }
     .danger .ok:hover { color: #fff; filter: brightness(1.08); }
+    .ok:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+    .type { display: grid; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+    .type input { width: 100%; box-sizing: border-box; }
   `,
 })
 export class ConfirmDialog {
   confirm = inject(Confirm);
   private dlg = viewChild.required<ElementRef<HTMLDialogElement>>('dlg');
   private no = viewChild<ElementRef<HTMLButtonElement>>('no');
+  /** What was typed in the type-to-confirm box of the open prompt. */
+  typed = signal('');
+  matches(o: ConfirmOptions): boolean { return !o.typeToConfirm || this.typed().trim().toUpperCase() === o.typeToConfirm.trim().toUpperCase(); }
 
   constructor() {
     effect(() => {
       const d = this.dlg().nativeElement;
       if (this.confirm.open()) {
+        this.typed.set('');
         if (!d.open) d.showModal();
         queueMicrotask(() => this.no()?.nativeElement.focus()); // Cancel first: Enter does not delete by accident
       } else if (d.open) d.close();
