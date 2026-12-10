@@ -34,15 +34,18 @@ export class AboutButton {
     @if (open()) {
       <section class="card about-panel" [id]="panel()" [attr.aria-label]="heading()">
         <div class="about-head"><h2><v-icon name="info" [size]="18" /> {{ heading() }}</h2>
-          <button class="icon" type="button" (click)="open.set(false)" aria-label="Close" title="Close">✕</button></div>
+          <button class="icon" type="button" (click)="open.set(false)" aria-label="Close" title="Close"><v-icon name="close" [size]="16" /></button></div>
         <ng-content />
       </section>
     }`,
   styles: `
     v-about { display: block; }
-    .about-panel { margin-bottom: 14px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); border-top: 4px solid var(--accent); }
+    .about-panel { margin-bottom: 16px; font-size: 13.5px; line-height: 1.55; color: var(--text-2); background: linear-gradient(180deg, var(--accent-softer), transparent 120px), var(--surface); border-color: color-mix(in srgb, var(--accent) 25%, var(--border)); }
     .about-panel .about-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-    .about-panel h2 { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--accent-strong); }
+    .about-panel h2 { margin: 0; display: flex; align-items: center; gap: 10px; color: var(--text); }
+    .about-panel h2 v-icon { color: var(--accent); }
+    .about-panel .about-head .icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--text-3); cursor: pointer; }
+    .about-panel .about-head .icon:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border); }
     .about-panel h3 { margin: 14px 0 4px; font-size: 14px; color: var(--text); }
     .about-panel p { margin: 6px 0; }
     .about-panel ul, .about-panel ol { margin: 4px 0 8px; padding-left: 22px; }

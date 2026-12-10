@@ -121,14 +121,14 @@ export interface KpiFormula {
     .info-btn:hover, .info-btn.on { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); }
     .info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .pop { position: fixed; z-index: 100; width: min(420px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; box-sizing: border-box;
-           background: color-mix(in srgb, var(--accent) 6%, var(--surface-solid)); border: 1.5px solid color-mix(in srgb, var(--accent) 50%, transparent);
-           border-top: 4px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 12px 14px;
+           background: var(--surface-raised); border: 1px solid var(--border-strong);
+           border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 14px 16px;
            font-size: 13px; font-weight: 400; color: var(--text-2); text-align: left; white-space: normal; line-height: 1.45; text-transform: none; letter-spacing: 0; }
     .h { font-weight: 700; color: var(--text); font-size: 14px; margin-bottom: 8px; }
     .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
     .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); margin-top: 6px; }
-    .f, .w { margin: 4px 0 6px; padding: 7px 9px; border-radius: 8px; background: var(--surface-solid); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-             color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+    .f, .w { margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-softer); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+             color: var(--text); font-family: var(--mono); font-size: 12.5px; }
     dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 8px 0 0; }
     dt { font-weight: 600; color: var(--text); } dd { margin: 0; }
   `,
@@ -212,7 +212,7 @@ export class KpiInfo implements OnDestroy {
     .kpi h3 { margin: 0 0 8px; font-size: 14.5px; line-height: 1.3; min-height: 2.6em; }
     .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; vertical-align: 1px; }
     .now { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-    .now .v { font-size: 26px; font-weight: 700; color: var(--text); }
+    .now .v { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; color: var(--text); }
     .chg { font-size: 13px; font-weight: 600; }
     .chg.better { color: var(--good); } .chg.worse { color: var(--bad); } .chg.same { color: var(--text-3); }
     .kpi-nums { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 0 0 10px; border: 1px solid var(--border);
@@ -322,7 +322,7 @@ interface RangeScale {
     .kpi h3 { margin: 0 0 8px; font-size: 14.5px; line-height: 1.3; min-height: 2.6em; }
     .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; vertical-align: 1px; }
     .now { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
-    .now .v { font-size: 26px; font-weight: 700; color: var(--text); }
+    .now .v { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; color: var(--text); }
     .chg { font-size: 13px; font-weight: 600; }
     .chg.better { color: var(--good); } .chg.worse { color: var(--bad); } .chg.same { color: var(--text-3); }
 
@@ -482,7 +482,7 @@ export function fileSize(n: number): string {
     .target u { color: var(--accent-strong); text-underline-offset: 2px; }
     .target .faint { font-size: 11px; letter-spacing: .02em; }
     .chosen { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); }
-    .ok { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--good); }
+    .ok { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: var(--on-good); background: var(--good); }
     .name { display: grid; min-width: 0; flex: 1; font-size: 13px; }
     .name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .name .faint { font-size: 12px; }

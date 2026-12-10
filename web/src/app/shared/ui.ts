@@ -79,11 +79,11 @@ export class Chip {
     <ng-content />
   `,
   styles: `:host { display: block; width: 100%; }
-           .page-head { display: flex; gap: 16px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; margin-bottom: 20px; }
-           .page-head > div:first-child { flex: 1; min-width: 0; }
-           .page-head h1 { font-size: 26px; }
-           .page-head p { margin: 0; }
-           .actions { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }`,
+           .page-head { display: flex; gap: 16px 24px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; margin-bottom: 24px; }
+           .page-head > div:first-child { flex: 1; min-width: min(100%, 320px); }
+           .page-head h1 { font-size: 28px; letter-spacing: -0.03em; margin-bottom: 6px; }
+           .page-head p { margin: 0; max-width: 80ch; line-height: 1.55; }
+           .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; }`,
 })
 export class Page {
   title = input.required<string>();
@@ -148,12 +148,11 @@ export interface TilePart { key: string; label: string; value: string | number |
       }
     </div>
   `,
-  styles: `.tile { position: relative; height: 100%; background: var(--surface); backdrop-filter: blur(14px); border: 1px solid var(--border);
-                   border-radius: var(--radius); padding: 14px 16px 14px 18px; box-shadow: var(--shadow-sm); transition: box-shadow .15s, transform .15s; }
-           .tile::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: linear-gradient(var(--accent), var(--accent-strong)); opacity: .8; }
-           .tile:hover { box-shadow: var(--shadow); transform: translateY(-1px); }
+  styles: `.tile { position: relative; height: 100%; background: var(--surface); border: 1px solid var(--border);
+                   border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow-sm); transition: box-shadow var(--fast), border-color var(--fast); }
+           .tile:hover { box-shadow: var(--shadow); border-color: var(--border-strong); }
            .label { color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
-           .value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; text-align: left; margin-top: 6px; min-height: 1.2em; }
+           .value { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; text-align: left; margin-top: 8px; min-height: 1.2em; }
            .value a { color: inherit; }
            .value.compact { font-size: 16px; font-weight: 600; letter-spacing: 0; line-height: 1.3; white-space: normal; overflow-wrap: break-word; }
            .note { color: var(--text-3); font-size: 12.5px; margin-top: 4px; }
@@ -169,12 +168,12 @@ export interface TilePart { key: string; label: string; value: string | number |
            .info-btn:hover, .tile.open .info-btn { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); }
            .info-pop.right { left: auto; right: 0; }
            .info-pop { position: absolute; left: 0; top: calc(100% - 6px); width: min(640px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; z-index: 20;
-                       background: color-mix(in srgb, var(--accent) 7%, var(--surface-solid)); border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
-                       border-top: 4px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 14px 16px; font-size: 14px; color: var(--text-2);
+                       background: var(--surface-raised); border: 1px solid var(--border-strong);
+                       border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 16px 18px; font-size: 14px; color: var(--text-2);
                        text-transform: none; letter-spacing: 0; font-weight: 400; }
            .info-h { font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--accent-strong); font-size: 12.5px; }
-           .info-f { margin: 6px 0 8px; padding: 7px 9px; border-radius: 8px; background: var(--surface-solid);
-                     border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.55; }
+           .info-f { margin: 8px 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--accent-softer);
+                     border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); font-family: var(--mono); font-size: 13px; line-height: 1.55; }
            dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; }
            dt { font-weight: 600; color: var(--text); }
            dd { margin: 0; line-height: 1.4; }
@@ -269,7 +268,7 @@ export class Degraded {
   selector: 'v-state',
   template: `
     @if (error()) { <div class="notice bad" role="alert"><strong>{{ errorCode() }}</strong> — {{ errorMessage() }}</div> }
-    @else if (loading()) { <div class="faint" aria-live="polite">Loading…</div> }
+    @else if (loading()) { <div class="v-loading faint" aria-live="polite"><span class="v-spin" aria-hidden="true"></span>Loading…</div> }
     @else { <ng-content /> }
   `,
 })
@@ -416,7 +415,7 @@ export interface Col<T = any> {
            .more { margin-top: 8px; }
            .list-bar { justify-content: space-between; margin: 0 0 10px; }
            .pager { margin-left: auto; }
-           button.icon-only { padding: 4px; width: 28px; height: 28px; justify-content: center; border-radius: 8px; }
+           button.icon-only { padding: 4px; width: 30px; min-height: 30px; height: 30px; justify-content: center; border-radius: 8px; }
            button.icon-only v-icon { transition: transform .15s; }
            button.icon-only[aria-expanded] v-icon { transform: rotate(-90deg); }
            button.icon-only[aria-expanded="true"] v-icon { transform: rotate(0); }
@@ -543,12 +542,13 @@ export interface TypeCounts { all: number; zeroPrice: number | null; types: { ty
       }
     </div>
   `,
-  styles: `.type-tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-           .type-tile { font: 600 13px var(--font); padding: 7px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border);
-                        background: var(--surface); color: var(--text); cursor: pointer; box-shadow: var(--shadow-sm);
-                        transition: border-color .15s, background .15s, box-shadow .15s, transform .15s; }
-           .type-tile:hover { transform: translateY(-1px); box-shadow: var(--shadow); border-color: var(--accent); }
-           .type-tile.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }`,
+  styles: `.type-tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+           .type-tile { font: 600 13px var(--font); padding: 7px 13px; border-radius: 999px; border: 1px solid var(--border);
+                        background: var(--surface); color: var(--text-2); cursor: pointer; box-shadow: var(--shadow-sm);
+                        transition: border-color var(--fast), background var(--fast), color var(--fast); }
+           .type-tile:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface-hover); }
+           .type-tile:focus-visible { outline: none; box-shadow: var(--ring); }
+           .type-tile.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); color: var(--accent-strong); }`,
 })
 export class TypeTiles {
   /** A category tile arrives keyed `CAT:{category}` (e.g. MEDICINE SKUs that are not a procType). */

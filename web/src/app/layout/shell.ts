@@ -52,29 +52,34 @@ const GROUPS: NavGroup[] = [
 @Component({
   selector: 'v-shell',
   imports: [RouterOutlet, RouterLink, RouterLinkActive, Chip, Icon],
+  host: { '(document:keydown.escape)': 'menuOpen.set(false)' },
   template: `
     <a class="skip" href="#main">Skip to content</a>
-    <div class="layout" [class.open]="menuOpen()">
+    <div class="layout" [class.open]="menuOpen()" [class.rail]="rail()">
       <nav class="side" aria-label="Menu">
-        <a class="brand" routerLink="/dashboards/overview" [queryParams]="weekQuery()">
-          <span class="mark" aria-hidden="true"><v-icon name="kpi-workbook" [size]="20" /></span>
-          <span class="word">OR Performance<small>Dashboard · weekly KPIs</small></span>
-        </a>
+        <div class="brand-row">
+          <a class="brand" routerLink="/dashboards/overview" [queryParams]="weekQuery()" [attr.title]="rail() ? 'OR Performance Dashboard' : null">
+            <span class="mark" aria-hidden="true"><v-icon name="kpi-workbook" [size]="18" [stroke]="2" /></span>
+            <span class="word">OR Performance<small>Dashboard · weekly KPIs</small></span>
+          </a>
+          <button class="icon-btn close" type="button" (click)="menuOpen.set(false)" aria-label="Close menu"><v-icon name="close" /></button>
+        </div>
         <div class="nav-scroll">
           @for (g of groups(); track g.label) {
-            <div class="group">{{ g.label }}</div>
+            <div class="group" role="presentation"><span>{{ g.label }}</span></div>
             @for (i of g.items; track i.path) {
-              <a [routerLink]="i.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: i.path === '/weeks' }"
+              <a [routerLink]="i.path" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: i.path === '/weeks' }"
+                 [attr.title]="rail() ? i.label : null"
                  [queryParams]="i.path.startsWith('/dashboards') || i.path === '/data-checks' ? weekQuery() : {}" (click)="menuOpen.set(false)">
-                <v-icon [name]="i.icon" /><span>{{ i.label }}</span>
+                <v-icon [name]="i.icon" /><span class="lbl">{{ i.label }}</span>
               </a>
             }
           }
         </div>
         <div class="me">
-          <span class="avatar" aria-hidden="true">{{ initials() }}</span>
+          <span class="avatar" aria-hidden="true" [attr.title]="rail() ? auth.user()?.displayName : null">{{ initials() }}</span>
           <span class="who"><strong>{{ auth.user()?.displayName }}</strong><small>{{ auth.user()?.userName }} · {{ auth.accessLabel(hospitals.current()?.name) }}</small></span>
-          <button class="icon-btn" type="button" (click)="auth.logout()" aria-label="Sign out" title="Sign out"><v-icon name="logout" /></button>
+          <button class="icon-btn quiet" type="button" (click)="auth.logout()" aria-label="Sign out" title="Sign out"><v-icon name="logout" /></button>
         </div>
       </nav>
       <div class="scrim" (click)="menuOpen.set(false)" aria-hidden="true"></div>
@@ -82,6 +87,9 @@ const GROUPS: NavGroup[] = [
       <div class="main-col">
         <header class="ctx">
           <button class="icon-btn menu" type="button" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-label="Menu"><v-icon name="menu" /></button>
+          <span class="mtitle" aria-hidden="true"><span class="mark sm"><v-icon name="kpi-workbook" [size]="14" [stroke]="2" /></span>OR Performance</span>
+          <button class="icon-btn quiet collapse" type="button" (click)="toggleRail()" [attr.aria-pressed]="rail()"
+                  [attr.aria-label]="rail() ? 'Expand the menu' : 'Collapse the menu'" [title]="rail() ? 'Expand the menu' : 'Collapse the menu'"><v-icon name="panel-left" /></button>
           <div class="scope">
             @if (usersScope()) {
               <div class="seg" role="group" aria-label="Users of">
@@ -107,6 +115,7 @@ const GROUPS: NavGroup[] = [
               @if (weeks.weeks.value(); as list) {
                 @if (list.length) {
                   <label class="pick">
+                    <v-icon name="calendar" [size]="16" />
                     <span class="sr-only">Week</span>
                     <select [value]="weeks.selectedId()" (change)="weeks.choose($any($event.target).value)" aria-label="Week">
                       @for (w of list; track w.id) { <option [value]="w.id" [selected]="w.id === weeks.selectedId()">{{ w.title }} · {{ label(w) }}</option> }
@@ -117,7 +126,8 @@ const GROUPS: NavGroup[] = [
               }
             }
           </div>
-          <button class="icon-btn" type="button" (click)="theme.toggle()" [attr.aria-label]="theme.mode() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'">
+          <button class="icon-btn quiet theme" type="button" (click)="theme.toggle()" [attr.aria-label]="theme.mode() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+                  [title]="theme.mode() === 'dark' ? 'Light theme' : 'Dark theme'">
             <v-icon [name]="theme.mode() === 'dark' ? 'sun' : 'moon'" />
           </button>
         </header>
@@ -126,53 +136,78 @@ const GROUPS: NavGroup[] = [
     </div>
   `,
   styles: `
-    .skip { position: absolute; left: -999px; } .skip:focus { left: 8px; top: 8px; z-index: 30; background: var(--surface-solid); padding: 6px 10px; border-radius: 8px; }
-    .layout { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
-    .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 16px 12px; box-sizing: border-box;
-            background: var(--surface); backdrop-filter: blur(18px); border-right: 1px solid var(--border); z-index: 20; }
-    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px; color: var(--text); text-decoration: none; }
+    .skip { position: absolute; left: -999px; } .skip:focus { left: 8px; top: 8px; z-index: 40; background: var(--surface-solid); padding: 8px 12px; border-radius: 8px; box-shadow: var(--shadow); }
+    .layout { --side-w: 264px; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh; transition: grid-template-columns .2s var(--ease); }
+    .layout.rail { --side-w: 72px; }
+    .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 14px 12px 12px; overflow: hidden;
+            background: var(--sidebar); border-right: 1px solid var(--border); z-index: 20; }
+    .brand-row { display: flex; align-items: center; gap: 8px; padding: 2px 4px 14px; }
+    .brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; color: var(--text); border-radius: 10px; }
     .brand:hover { text-decoration: none; }
-    .mark { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--accent), #6366f1); flex: none; }
-    .word { font-size: 16px; font-weight: 800; letter-spacing: .02em; line-height: 1; }
-    .word small { display: block; font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3); margin-top: 4px; }
-    .nav-scroll { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
-    .group { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--text-3); padding: 14px 10px 6px; }
-    .nav-scroll a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; margin: 1px 0; border-radius: 10px; color: var(--text-2); font-weight: 500; text-decoration: none; }
-    .nav-scroll a v-icon { color: var(--text-3); }
-    .nav-scroll a:hover { background: var(--surface-2); color: var(--text); }
-    .nav-scroll a.active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+    .mark { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: var(--mark-grad); flex: none;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 4px 12px -4px color-mix(in srgb, var(--accent) 60%, transparent); }
+    .word { font-size: 15px; font-weight: 750; letter-spacing: -0.01em; line-height: 1.1; white-space: nowrap; }
+    .word small { display: block; font-size: 11px; font-weight: 550; letter-spacing: .02em; color: var(--text-3); margin-top: 3px; }
+    .nav-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; margin: 0 -6px; padding: 0 6px; }
+    .group { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); padding: 16px 10px 6px; white-space: nowrap; }
+    .nav-scroll a { position: relative; display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 10px; margin: 1px 0; border-radius: 8px;
+                    color: var(--text-2); font-weight: 520; white-space: nowrap; transition: background var(--fast), color var(--fast); }
+    .nav-scroll a v-icon { color: var(--text-3); transition: color var(--fast); }
+    .nav-scroll a:hover { background: var(--surface-hover); color: var(--text); text-decoration: none; }
+    .nav-scroll a:hover v-icon { color: var(--text-2); }
+    .nav-scroll a.active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 620; }
     .nav-scroll a.active v-icon { color: var(--accent); }
-    .me { display: flex; align-items: center; gap: 10px; padding: 12px 8px 4px; margin-top: 8px; border-top: 1px solid var(--border); }
-    .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; font-size: 13px; color: #fff;
-              background: linear-gradient(135deg, var(--accent), #6366f1); }
-    .who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
-    .who strong { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .who small { color: var(--text-3); font-size: 12px; }
-    .icon-btn { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-solid);
-                color: var(--text-2); cursor: pointer; }
-    .icon-btn:hover { color: var(--accent); border-color: var(--accent); }
+    .nav-scroll a.active::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+    .nav-scroll a:focus-visible { outline-offset: -2px; }
+    .lbl { overflow: hidden; text-overflow: ellipsis; }
+    .me { display: flex; align-items: center; gap: 10px; padding: 10px; margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+    .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; font-size: 12.5px; color: #fff; background: var(--mark-grad); }
+    .who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.3; }
+    .who strong { font-size: 13.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .who small { color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .icon-btn { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-solid);
+                color: var(--text-2); cursor: pointer; transition: background var(--fast), color var(--fast), border-color var(--fast); }
+    .icon-btn.quiet { border-color: transparent; background: transparent; }
+    .icon-btn:hover { color: var(--text); background: var(--surface-hover); border-color: var(--border); }
+    .icon-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+    .layout.rail .word, .layout.rail .group span, .layout.rail .lbl, .layout.rail .who, .layout.rail .me .icon-btn { display: none; }
+    .layout.rail .group { height: 1px; padding: 0; margin: 12px 8px; background: var(--border); }
+    .layout.rail .nav-scroll a { justify-content: center; padding: 0; }
+    .layout.rail .brand-row { justify-content: center; padding-inline: 0; }
+    .layout.rail .brand { flex: none; }
+    .layout.rail .me { justify-content: center; padding: 6px; border-color: transparent; background: none; }
     .main-col { min-width: 0; }
-    .ctx { position: sticky; top: 0; z-index: 10; display: flex; gap: 12px; align-items: center; padding: 12px 28px; min-height: 38px;
-           background: var(--surface); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); }
-    .scope { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; }
-    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
-    .seg button { all: unset; cursor: pointer; padding: 6px 14px; font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
-    .seg button + button { border-left: 1px solid var(--border); }
-    .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
-    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-    .own { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; color: var(--text); padding: 4px 2px; }
+    .ctx { position: sticky; top: 0; z-index: 10; display: flex; gap: 10px; align-items: center; padding: 10px 28px; min-height: 60px;
+           background: var(--header); backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px); border-bottom: 1px solid var(--border); }
+    .scope { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; }
+    .own { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px; color: var(--text); padding: 6px 12px; border-radius: 10px;
+           background: var(--surface-solid); border: 1px solid var(--border); }
     .own v-icon { color: var(--accent); }
-    .pick select { max-width: min(420px, 70vw); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
-    main { padding: 24px 28px 48px; }
-    .menu, .scrim { display: none; }
-    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .pick { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+    .pick v-icon { position: absolute; left: 11px; color: var(--text-3); pointer-events: none; }
+    .pick select { max-width: min(440px, 70vw); padding-left: 34px; font-size: 13px; font-weight: 550; min-height: 34px; }
+    main { padding: 28px 32px 56px; }
+    .menu, .scrim, .close, .mtitle { display: none; }
+    .mtitle { align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+    .mark.sm { width: 26px; height: 26px; border-radius: 7px; }
     @media (max-width: 900px) {
-      .layout { grid-template-columns: 1fr; }
-      .side { position: fixed; left: 0; width: 260px; transform: translateX(-100%); transition: transform .2s; }
+      .layout, .layout.rail { grid-template-columns: minmax(0, 1fr); }
+      .side { position: fixed; left: 0; width: min(288px, 86vw); transform: translateX(-100%); transition: transform .22s var(--ease); box-shadow: var(--shadow-lg); }
       .layout.open .side { transform: none; }
-      .layout.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 15; }
-      .menu { display: grid; }
-      main { padding: 16px; }
+      .layout.open .scrim { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 15; }
+      .layout.rail .word, .layout.rail .group span, .layout.rail .lbl, .layout.rail .who, .layout.rail .me .icon-btn { display: revert; }
+      .layout.rail .group { height: auto; padding: 16px 10px 6px; margin: 0; background: none; }
+      .layout.rail .nav-scroll a { justify-content: flex-start; padding: 0 10px; }
+      .layout.rail .me { justify-content: flex-start; padding: 10px; border-color: var(--border); background: var(--surface); }
+      .layout.rail .brand { flex: 1; }
+      .menu, .close { display: grid; }
+      .mtitle { display: inline-flex; }
+      .collapse { display: none; }
+      .ctx { flex-wrap: wrap; padding: 10px 16px; }
+      .scope { order: 3; flex-basis: 100%; }
+      .pick { flex: 1 1 200px; } .pick select { width: 100%; max-width: none; }
+      .theme { margin-left: auto; }
+      main { padding: 20px 16px 40px; }
     }
   `,
 })
@@ -183,6 +218,13 @@ export class Shell {
   hospitals = inject(HospitalStore);
   private router = inject(Router);
   menuOpen = signal(false);
+  /** The menu shrunk to icons (wide screens), remembered per browser. */
+  rail = signal(Shell.savedRail());
+  private static savedRail(): boolean { try { return localStorage.getItem('kpi.rail') === '1'; } catch { return false; } }
+  toggleRail(): void {
+    this.rail.set(!this.rail());
+    try { localStorage.setItem('kpi.rail', this.rail() ? '1' : '0'); } catch { /* storage unavailable */ }
+  }
   label = weekLabel;
   chip = chipKind;
   private url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => (e as NavigationEnd).urlAfterRedirects)), { initialValue: this.router.url });

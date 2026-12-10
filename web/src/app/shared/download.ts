@@ -23,9 +23,9 @@ import { Icon } from './icon';
   styles: `
     :host { display: inline-block; }
     .dl { display: grid; gap: 6px; justify-items: end; }
-    .btn { justify-content: center; min-width: 230px; }
+    .btn { justify-content: center; min-width: min(230px, 100%); }
     .btn:disabled { opacity: .85; cursor: progress; }
-    .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; animation: spin .8s linear infinite; }
+    .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 40%, transparent); border-top-color: currentColor; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } }
     .err { margin: 0; font-size: 12px; color: var(--bad); max-width: 320px; text-align: right; }

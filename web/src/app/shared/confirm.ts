@@ -59,19 +59,19 @@ export class Confirm {
     </dialog>
   `,
   styles: `
-    dialog { padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-solid); color: var(--text);
+    dialog { padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-solid); color: var(--text);
              box-shadow: var(--shadow-lg); width: min(440px, calc(100vw - 32px)); }
-    dialog::backdrop { background: rgba(15, 23, 42, .45); backdrop-filter: blur(2px); }
-    dialog[open] { animation: pop .14s ease-out; }
+    dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
+    dialog[open] { animation: pop .18s var(--ease); }
     @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
-    .box { display: grid; grid-template-columns: auto 1fr; gap: 14px; padding: 20px; }
-    .mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-strong); }
+    .box { display: grid; grid-template-columns: auto 1fr; gap: 16px; padding: 22px 22px 18px; }
+    .mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-strong); }
     .danger .mark { background: var(--bad-soft, rgba(192, 38, 45, .12)); color: var(--bad); }
-    h2 { margin: 2px 0 6px; font-size: 16px; }
+    h2 { margin: 2px 0 6px; font-size: 17px; }
     p { margin: 0; color: var(--text-2); font-size: 14px; line-height: 1.45; }
-    .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
-    .danger .ok { background: var(--bad); border-color: transparent; color: #fff; }
-    .danger .ok:hover { color: #fff; filter: brightness(1.08); }
+    .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin: 6px -22px -18px; padding: 14px 22px; background: var(--surface-2); border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+    .danger .ok { background: var(--bad); border-color: transparent; color: var(--on-bad); }
+    .danger .ok:hover { background: var(--bad); color: var(--on-bad); filter: brightness(1.08); }
     .ok:disabled { opacity: .5; cursor: not-allowed; filter: none; }
     .type { display: grid; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
     .type input { width: 100%; box-sizing: border-box; }
