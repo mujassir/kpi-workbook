@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """
-Make sample input files for the OR Performance Dashboard: the three weekly files
-(admission requests, Approval Desk, cancellation form) for each hospital and week.
+Make sample input files for the OR Performance Dashboard: the four weekly files
+(admission requests, Approval Desk, cancellation form, SSI report) for each hospital and week.
 
 Everything in them is invented: patient names and IDs, doctors, insurers, approval and
 reservation numbers. No row comes from a real file. Safe to commit and to show.
 
     python3 scripts/make-samples.py                 # the last 4 full weeks before today
     python3 scripts/make-samples.py 2026-11-08 4    # 4 weeks from Sunday 8 Nov 2026
+    SAMPLES_TODAY=2026-12-08 python3 scripts/make-samples.py 2026-11-08 4   # as if run on that day
 
-Output: samples/<hospital>/week-<dd>-<dd-mon>/1-admission-requests-….csv, 2-approval-desk-….csv, 3-cancellations-….csv
+Output: samples/<hospital>/week-<dd>-<dd-mon>/1-admission-requests-….csv, 2-approval-desk-….csv, 3-cancellations-….csv,
+4-ssi-….xlsx
 and samples/<hospital>/surgeon-roster-<hospital>.xlsx: the hospital's invented surgeons, for Settings › Import Setting.
-The same start date always gives the same files (fixed random seed). The roster workbooks need openpyxl (pip install openpyxl).
+The same start date and day of running always give the same files (fixed random seed; "today" decides which reserved
+cases were already operated on, so set SAMPLES_TODAY to repeat an earlier run). The roster and SSI workbooks need
+openpyxl (pip install openpyxl).
 """
 import csv
 import datetime as dt
@@ -314,6 +318,101 @@ SPECIALTY = {
 }
 
 
+# The SSI report's specialty names (column I), which differ from the clinic names of the admission requests.
+SSI_SPECIALTY = {
+    "GENERAL SURGERY CLINIC": "GENERAL SURGERY", "ORTHOPEDICS": "ORTHOPEDICS", "ENT CLINIC": "ENT REGULAR",
+    "UROLOGY CLINIC": "UROSURGERY", "OPHTHALMOLOGY": "OPHTHALMOLOGY  GENERAL", "PLASTIC SURGERY CLINIC": "PLASTIC SURGERY",
+    "SPINAL SURGERY": "SPINAL SURGERY", "NEURO SURGERY": "NEUROSURGERY", "VASCULAR": "VASCULAR SURGERY",
+    "BARIATRICS": "GENERAL SURGERY", "Oncology": "GENERAL SURGERY", "Maxilliofacial Surgery": "DENTAL  PROCEDURES",
+    "Pediatric Urology": "PEDIATRICS", "Thoracic and Foregut Surgery": "GENERAL SURGERY", "Pediatric Surgery": "PEDIATRICS",
+}
+# Theatre cases with no admission request in list A (obstetrics, dental, emergencies booked on the day): in the SSI
+# report only, so the app counts them in surgical volume but cannot tell whether they came from OPD or ER.
+SSI_ONLY = [
+    ("OB GYNECOLOGY", 40, ["Lower segment caesarean section", "Dilatation and curettage", "Hysteroscopy", "Laparoscopic ovarian cystectomy"], (30, 90)),
+    ("DENTAL  PROCEDURES", 8, ["Full mouth rehabilitation under GA", "Multiple extractions under GA"], (45, 120)),
+    ("GENERAL SURGERY", 14, ["Incision and drainage of abscess", "Debridement of wound"], (20, 60)),
+    ("ORTHOPEDICS", 10, ["Closed reduction and K-wiring", "Removal of implant"], (30, 90)),
+    ("ENT REGULAR", 8, ["Removal of foreign body", "Control of epistaxis"], (20, 45)),
+    ("OPHTHALMOLOGY  GENERAL", 6, ["Intravitreal injection", "Repair of lid laceration"], (15, 40)),
+]
+SSI_WOUND = [("CleanWound", 90), ("CleanContaminated", 10)]
+SSI_ASA = [("NormallyHealthyPatient", 72), ("MidSystemicDis", 26), ("SevereSystemicDisNotIncapacitating", 2)]
+
+
+def ssi_week(h, start, r):
+    """The week's SSI report: one row per case operated on in the week, without a header row, as the HIS exports it.
+    Cases of the admission requests carry their AdmissionNo and OTReservationID, so the app can match them for A9 and
+    the reserved times. Cases outside list A follow on in the rooms or out of hours, and a few records are Deleted."""
+    end = start + dt.timedelta(days=7)
+    cases = sorted((q for q in h.requests if "room_in" in q and start <= q["res_day"] < end), key=lambda q: q["room_in"])
+    rooms = {}  # (day, room) → when the room is free again
+    for q in cases:
+        key = (q["res_day"], q["room"])
+        rooms[key] = max(rooms.get(key, q["room_out"]), q["room_out"])
+    rows = []
+
+    def row(day, room, patient, adm_no, res_id, proc, proc_name, specialty, surgeon, room_in, op_start, op_end, room_out, status="Hold"):
+        an_start = room_in + dt.timedelta(minutes=r.randint(3, 12))
+        an_end = max(op_end + dt.timedelta(minutes=r.randint(2, 10)), an_start + dt.timedelta(minutes=10))
+        h.next_ssi += r.randint(1, 3)
+        specimen = r.random() < 0.35
+        return [h.next_ssi, dt.datetime.combine(day, dt.time()), int(patient[1]), adm_no or "", res_id, int(room) if room else "",
+                proc, proc_name, specialty, status, pick(r, SSI_WOUND)[0], pick(r, SSI_ASA)[0], 0, 1 if r.random() < 0.01 else 0,
+                surgeon, r.randint(100_000, 999_999) if r.random() < 0.35 else "", r.choice(h.anaesthetists),
+                r.randint(100_000, 499_999) if r.random() < 0.65 else "", r.randint(100_000, 499_999), r.randint(100_000, 499_999), "",
+                f"{room_in:%H%M} ", f"{room_in:%H:%M}", f"{room_out:%H%M} ", f"{room_out:%H:%M}",
+                (room_out - room_in).total_seconds() / 86_400, f"{an_start:%H%M} ", f"{an_end:%H%M} ", f"{op_start:%H%M} ", f"{op_end:%H%M} ",
+                "", "SPECIMEN FOR HISTOPATHOLOGY" if specimen else "NONE", proc_name.split()[-1].upper() if specimen else "NONE"] + [""] * 12
+
+    for q in cases:
+        rows.append(row(q["res_day"], q["room"], q["patient"], h.next_adm + q["no"] % 100_000, q["res_id"], q["proc"], q["proc_name"],
+                        SSI_SPECIALTY[q["clinic"]], q["doctor"], q["room_in"], q["op_start"], q["op_end"], q["room_out"]))
+
+    # Cases with no admission request: after the booked list in the rooms, and some out of hours (evening, weekend).
+    for _ in range(round(len(cases) * r.uniform(0.25, 0.35))):
+        specialty, _, procs, minutes = pick(r, SSI_ONLY)
+        day = start + dt.timedelta(days=r.randrange(7))
+        if day.weekday() in WORKING_DAYS and r.random() < 0.8:
+            room = str(r.randint(1, h.cfg["rooms"]))
+            room_in = rooms.get((day, room), dt.datetime.combine(day, SESSION_START)) + dt.timedelta(minutes=r.randint(15, 40))
+        else:
+            room = str(r.randint(1, h.cfg["rooms"]))
+            room_in = dt.datetime.combine(day, dt.time(r.choice([16, 17, 19, 21, 23, 2])) ) + dt.timedelta(minutes=r.choice([0, 15, 30, 45]))
+        op_start = room_in + dt.timedelta(minutes=r.randint(15, 35))
+        op_end = op_start + dt.timedelta(minutes=r.randint(*minutes))
+        room_out = op_end + dt.timedelta(minutes=r.randint(8, 20))
+        rooms[(day, room)] = max(rooms.get((day, room), room_out), room_out)
+        doctor = r.choice([d for ds in h.doctors.values() for d in ds]) if specialty != "OB GYNECOLOGY" else f"DR. {name(r)}"
+        h.next_ssi_res += r.randint(1, 3)
+        patient = (name(r), f"9{r.randint(10**8, 10**9 - 1)}")
+        rows.append(row(day, room, patient, h.next_adm + 90_000 + r.randrange(10_000) if r.random() < 0.7 else "",
+                        h.next_ssi_res, f"0{r.randint(7_300_000, 7_399_999)}", r.choice(procs), specialty, doctor, room_in, op_start, op_end, room_out))
+
+    # A few records deleted in the HIS (entered twice): the app leaves them out.
+    for src in r.sample(rows, min(len(rows), r.randint(1, 3))):
+        dup = list(src)
+        h.next_ssi += 1
+        dup[0], dup[9] = h.next_ssi, "Deleted"
+        rows.append(dup)
+    rows.sort(key=lambda x: (x[1], x[21]))
+    return rows
+
+
+def write_ssi(path, rows):
+    """The SSI report as an .xlsx with no header row, column B a real date cell, like the HIS export."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sheet1"
+    for row in rows:
+        ws.append([v if v != "" else None for v in row])
+    for cell in ws["B"]:
+        cell.number_format = "dd/mm/yyyy"
+    wb.save(path)
+
+
 def write_roster(h, path):
     """The hospital's surgeons in the layout Settings › Import Setting reads: a Settings tab whose block is headed
     "Surgeon — name as in the surgeons reference", with employee #, specialty and the name as the reports spell it.
@@ -360,7 +459,7 @@ def write(path, header, rows):
 
 
 def main():
-    today = dt.date.today()
+    today = dt.date.fromisoformat(os.environ["SAMPLES_TODAY"]) if os.environ.get("SAMPLES_TODAY") else dt.date.today()
     if len(sys.argv) > 1:
         first = dt.date.fromisoformat(sys.argv[1])
         count = int(sys.argv[2]) if len(sys.argv) > 2 else 4
@@ -384,6 +483,10 @@ def main():
                 adm[1].sort(key=lambda x: x[5])
             h.requests.extend(reqs)
             weeks.append((start, adm, appr))
+        # The SSI reports draw their own random numbers, after the other files: the CSV files stay as they were.
+        ssi_rnd = random.Random(f"ssi-{slug}-{first}")
+        h.next_ssi = 2026_010_000 + ssi_rnd.randint(0, 9_000)
+        h.next_ssi_res = h.next_res + 200_000  # reservation IDs of the cases with no request: clear of the requests' own
         for i, (start, adm, appr) in enumerate(weeks):
             canc = (["DATE", "PATIENT NAME", "PATIENT ID#", "SURGEON", "PROCEDURE", "Patient Donot Show / Not Admitted (not used)",
                      "(Specify Reason)", "Cancellation reason ▼", "Rescheduled ▼ (Yes / No)"], cancellations(h, start, i))
@@ -393,7 +496,9 @@ def main():
             write(os.path.join(folder, f"1-admission-requests-{lab}.csv"), *adm)
             write(os.path.join(folder, f"2-approval-desk-{lab}.csv"), *appr)
             write(os.path.join(folder, f"3-cancellations-{lab}.csv"), *canc)
-            print(f"{slug:11} {lab:14} admissions {len(adm[1]):5}  approvals {len(appr[1]):5}  cancellations {len(canc[1]):3}")
+            ssi = ssi_week(h, start, ssi_rnd)
+            write_ssi(os.path.join(folder, f"4-ssi-{lab}.xlsx"), ssi)
+            print(f"{slug:11} {lab:14} admissions {len(adm[1]):5}  approvals {len(appr[1]):5}  cancellations {len(canc[1]):3}  ssi {len(ssi):4}")
         n = write_roster(h, os.path.join(OUT, slug, f"surgeon-roster-{slug}.xlsx"))
         print(f"{slug:11} surgeon roster: {n} surgeons")
 

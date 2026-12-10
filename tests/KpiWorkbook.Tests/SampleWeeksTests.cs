@@ -45,19 +45,22 @@ public sealed class SampleWeeksTests(ITestOutputHelper output)
                 foreach (var weekDir in Directory.GetDirectories(Path.Combine(folder, hospital!)).Order())
                 {
                     var files = Directory.GetFiles(weekDir).Order().ToList();
-                    Assert.Equal(3, files.Count);
-                    var kinds = new[] { KpiService.Admissions, KpiService.Approvals, KpiService.Cancellations };
+                    Assert.Equal(4, files.Count);
+                    var kinds = new[] { KpiService.Admissions, KpiService.Approvals, KpiService.Cancellations, KpiService.Ssi };
                     var uploads = files.Select((f, i) => new KpiUpload(kinds[i], Path.GetFileName(f), File.OpenRead(f))).ToList();
                     var r = await service.CreateAsync("test", hospital!, "Week " + Path.GetFileName(weekDir), null, null, uploads, default);
                     foreach (var u in uploads) await u.Content.DisposeAsync();
 
                     var k = r.Kpis.ToDictionary(x => x.Code);
-                    output.WriteLine($"{hospital} {r.Week.WeekStart} " + string.Join(" ", new[] { "A2", "A3", "A4", "A5", "A6", "A7", "A8", "C1", "C7", "D1" }
+                    output.WriteLine($"{hospital} {r.Week.WeekStart} " + string.Join(" ", new[] { "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "C1", "C2", "C7", "C14", "D1" }
                         .Select(c => $"{c}={k[c].Value:0.###}")) + $" · checks: {string.Join(", ", r.Checks.Where(c => c.Status is "CHECK").Select(c => c.Check))}");
                     Assert.DoesNotContain(r.Checks, c => c.Status == "CHECK");
                     Assert.EndsWith(Path.GetFileName(weekDir)[5..7], r.Week.WeekStart);   // week-08-14-nov → 2026-11-08
-                    foreach (var code in new[] { "A2", "A3", "A4", "A5", "A6", "A8", "C1", "C2", "C7", "D1" })
+                    foreach (var code in new[] { "A2", "A3", "A4", "A5", "A6", "A8", "A9", "C1", "C2", "C7", "C14", "D1" })
                         Assert.True(k[code].Value is not null, $"{hospital} {r.Week.WeekStart}: {code} has no value");
+                    // The SSI report is the source of the theatre cases, and its booked cases match their admission requests.
+                    Assert.Equal("ssi", r.IntraOp.Source);
+                    Assert.True(r.IntraOp.Matched * 2 > r.IntraOp.Cases, $"{hospital} {r.Week.WeekStart}: {r.IntraOp.Matched} of {r.IntraOp.Cases} SSI cases matched");
                 }
             }
         }

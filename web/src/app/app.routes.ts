@@ -2,8 +2,9 @@ import { Routes } from '@angular/router';
 import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
 import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
 import { SettingsImportPage } from './features/settings-import';
-import { ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
+import { CancellationRulesPage, ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
 import { NewWeekPage, WeekDetailsPage, WeeksPage } from './features/weeks';
+import { PastWeeksPage } from './features/past-weeks';
 import { Login, Setup } from './layout/login';
 import { Shell } from './layout/shell';
 
@@ -26,6 +27,7 @@ export const routes: Routes = [
       { path: 'dashboards/trends', component: TrendsPage, title: 'Trends · OR Performance Dashboard' },
       { path: 'weeks', component: WeeksPage, title: 'Week history · OR Performance Dashboard' },
       { path: 'weeks/new', component: NewWeekPage, canActivate: [addWeekGuard], title: 'Add week · OR Performance Dashboard' },
+      { path: 'weeks/import', component: PastWeeksPage, canActivate: [addWeekGuard], title: 'Import past weeks · OR Performance Dashboard' },
       { path: 'weeks/:id', component: WeekDetailsPage, title: 'Week · OR Performance Dashboard' },
       { path: 'data-checks', component: Dashboard, data: { view: 'checks' }, title: 'Data checks · OR Performance Dashboard' },
       { path: 'settings', canActivate: [adminGuard], children: [
@@ -34,6 +36,7 @@ export const routes: Routes = [
         { path: 'clinics', component: ClinicsPage, canActivate: [groupAdminGuard], title: 'Clinics · OR Performance Dashboard' },
         { path: 'targets', component: TargetsPage, title: 'Baselines and targets · OR Performance Dashboard' },
         { path: 'rules', component: RulesPage, canActivate: [groupAdminGuard], title: 'Rejection mapping · OR Performance Dashboard' },
+        { path: 'cancellation-rules', component: CancellationRulesPage, canActivate: [groupAdminGuard], title: 'Cancellation mapping · OR Performance Dashboard' },
         { path: 'surgeons', component: SurgeonsPage, title: 'Surgeon roster · OR Performance Dashboard' },
         { path: 'users', component: UsersPage, canActivate: [groupAdminGuard], title: 'Users · OR Performance Dashboard' },
         { path: 'import', component: SettingsImportPage, canActivate: [groupAdminGuard], title: 'Import settings · OR Performance Dashboard' },

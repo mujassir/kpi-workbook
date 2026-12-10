@@ -41,6 +41,7 @@ const GROUPS: NavGroup[] = [
     { path: '/settings/clinics', label: 'Clinics', icon: 'list', need: 'groupAdmin' },
     { path: '/settings/targets', label: 'Baselines and targets', icon: 'star' },
     { path: '/settings/rules', label: 'Rejection mapping', icon: 'template', need: 'groupAdmin' },
+    { path: '/settings/cancellation-rules', label: 'Cancellation mapping', icon: 'template', need: 'groupAdmin' },
     { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
     { path: '/settings/import', label: 'Import Setting', icon: 'data-import', need: 'groupAdmin' },
     { path: '/settings/users', label: 'Users', icon: 'lock', need: 'groupAdmin' },

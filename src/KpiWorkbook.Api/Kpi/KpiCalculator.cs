@@ -10,7 +10,7 @@ namespace KpiWorkbook.Api.Kpi;
 /// whose file it came from (a later file of the same request is fresher).
 /// </summary>
 public sealed record AdmRow(KpiAdmissionRow Row, DateTime SourceWeek, DateTime? SurgeryDate, string? ProcedureId, string? OtReservationId,
-    string? RoomStart, string? RoomEnd, string? OpStart, string? OpEnd, double? ReservedMinutes, string? Surgeon, string? AnaesthesiaResult)
+    string? RoomStart, string? RoomEnd, string? OpStart, string? OpEnd, double? ReservedMinutes, string? Surgeon, string? AnaesthesiaResult, string? AdmissionNo)
 {
     /// <summary>The day of the surgery: Surgery Date, or the OR reservation's date (the export often leaves Surgery Date blank).</summary>
     public DateTime? CaseDate => SurgeryDate?.Date ?? Row.OrReservationAt?.Date;
@@ -26,26 +26,36 @@ public sealed record AdmRow(KpiAdmissionRow Row, DateTime SourceWeek, DateTime? 
         return new AdmRow(r, sourceWeek, KpiFileReader.Date(G("Surgery Date")), G("Procedure ID"), G("OTReservationID"),
             G("Room Time Start"), G("Room Time End"), G("Operation Start Time") ?? r.OperationStart, G("Operation End Time"),
             double.TryParse(G("OR Reservation Duration(MINUTES)"), NumberStyles.Float, CultureInfo.InvariantCulture, out var m) ? m : null,
-            G("Surgeon Name"), G("Anaesthesia Result"));
+            G("Surgeon Name"), G("Anaesthesia Result"), G("AdmissionNo"));
     }
 }
 
+/// <summary>An SSI report row and the week whose upload it came from (a later upload of the same case is fresher).</summary>
+public sealed record SsiRow(KpiSsiRow Row, DateTime SourceWeek)
+{
+    /// <summary>One case = one OTReservationID; else one AdmissionNo on one day; else the row itself.</summary>
+    public string CaseKey => !string.IsNullOrWhiteSpace(Row.OtReservationId) ? "R" + Row.OtReservationId!.Trim()
+        : !string.IsNullOrWhiteSpace(Row.AdmissionNo) ? $"A{Row.AdmissionNo!.Trim()}@{Row.SurgeryDate:yyyyMMdd}" : "S" + (Row.SsiId ?? Row.Id.ToString());
+}
+
 /// <summary>
-/// The KPIs of the ORT001 DDS KPI specification v1.0 for one week of one hospital, from the stored rows.
-/// Request-dated KPIs use the week's own admissions file; surgery-dated ones use every file of the hospital (the pool),
-/// so a surgery this week of a request made in an earlier week is counted.
+/// The KPIs of the ORT001 DDS KPI specification v1.1 for one week of one hospital, from the stored rows.
+/// Request-dated KPIs use the week's own admissions file. Surgery-dated ones (the cases performed: surgical volume, A9, the
+/// intra-op KPIs and the cancellation rate's denominator) use every SSI report of the hospital (the SSI pool), since one report
+/// often spans several weeks; when none covers the week, every admissions file of the hospital (the pool), as before.
 /// </summary>
 public static class KpiCalculator
 {
-    public const int Version = 2;
+    public const int Version = 3;
 
     public sealed record Ops(IReadOnlyList<string> Rooms, TimeSpan? SessionStart, TimeSpan? SessionEnd, IReadOnlySet<int> WorkingDays);
 
     public sealed record Config(KpiHospitalRef Hospital, IReadOnlyList<string> ClinicsA, IReadOnlyList<string> ClinicsB, IReadOnlyList<KpiSurgeon> Surgeons,
-        IReadOnlyDictionary<string, (double? Baseline, double? Target)> Targets, IReadOnlyList<KpiRuleDto> RejectionRules, Ops Ops);
+        IReadOnlyDictionary<string, (double? Baseline, double? Target)> Targets, IReadOnlyList<KpiRuleDto> RejectionRules, Ops Ops,
+        IReadOnlyList<string> RejectionCategories, IReadOnlyList<KpiCategoryDto> CancellationCategories, IReadOnlyList<KpiRuleDto> CancellationRules);
 
     /// <summary>Text for matching a remark to a rule: invisible characters dropped, spaces collapsed, upper case.</summary>
-    public static string RemarkKey(string? s) => s is null ? "" : Norm(Regex.Replace(s, @"[​-‍﻿]", "").Replace(' ', ' '));
+    public static string RemarkKey(string? s) => s is null ? "" : Norm(Regex.Replace(s, @"[​-‍﻿]", "").Replace(' ', ' '));
 
     /// <summary>The first rule whose phrase the remark contains; null when none does.</summary>
     public static KpiRuleDto? MatchRule(string? remark, IReadOnlyList<KpiRuleDto> rules)
@@ -58,6 +68,20 @@ public static class KpiCalculator
             if (phrase != "" && key.Contains(phrase, StringComparison.Ordinal)) return r;
         }
         return null;
+    }
+
+    /// <summary>
+    /// The category of a cancellation: the reason chosen on the form when it is a category; else the first rule whose phrase the reason,
+    /// then the specify-reason text, contains; else Unclassified. Rule is "form", the matched phrase, or null.
+    /// </summary>
+    public static (string Category, string? Rule) CancellationCategory(string? reason, string? specify, IReadOnlyList<KpiCategoryDto> categories, IReadOnlyList<KpiRuleDto> rules)
+    {
+        var exact = categories.FirstOrDefault(c => RemarkKey(c.Name) == RemarkKey(reason) && RemarkKey(reason) != "");
+        if (exact is not null) return (exact.Name, "form");
+        var valid = rules.Where(r => categories.Any(c => string.Equals(c.Name, r.Category, StringComparison.OrdinalIgnoreCase))).ToList();
+        var rule = MatchRule(reason, valid) ?? MatchRule(specify, valid);
+        if (rule is null) return (KpiCatalog.Unclassified, null);
+        return (categories.First(c => string.Equals(c.Name, rule.Category, StringComparison.OrdinalIgnoreCase)).Name, rule.Phrase);
     }
 
     /// <summary>The Sunday of the week holding the median of the dates (the automatic reporting week).</summary>
@@ -101,19 +125,27 @@ public static class KpiCalculator
         return null;
     }
 
+    /// <summary>A specialty or clinic as written, with non-breaking and repeated spaces made single.</summary>
+    public static string Tidy(string? s) => s is null ? "" : Regex.Replace(s.Replace(' ', ' '), @"\s+", " ").Trim();
+
     private static string D(DateTime? d) => d?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
     private static double? Ratio(int num, int den) => den == 0 ? null : (double)num / den;
     private static double? Mean(IReadOnlyCollection<double> xs) => xs.Count == 0 ? null : xs.Average();
     private static string F(double? v, string fmt) => v?.ToString(fmt, CultureInfo.InvariantCulture) ?? "—";
     private static string P(double? v) => v is null ? "—" : (v.Value * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+    private static string? Origin(string? admittedFrom) => Norm(admittedFrom) switch { "OPD" => "OPD", "ER" => "ER", _ => null };
 
-    /// <summary>One performed case on the clock: room in, operation start and end, room out (a time earlier than the one before it is the next day).</summary>
-    private sealed record Case(AdmRow A, string Clinic, string Room, DateTime Date, DateTime? RoomIn, DateTime? OpStart, DateTime? OpEnd, DateTime? RoomOut, DateTime? ResStart)
+    /// <summary>
+    /// One performed case on the clock: room in, operation start and end, room out (a time earlier than the one before it is the next day),
+    /// its OR reservation (start and minutes), its origin (OPD / ER, null = unknown) and its anaesthesia minutes.
+    /// </summary>
+    private sealed record Case(string Key, string Clinic, string Room, DateTime Date, DateTime? RoomIn, DateTime? OpStart, DateTime? OpEnd, DateTime? RoomOut,
+        DateTime? ResStart, double? ReservedMinutes, string? Origin, bool Matched, double? AnaesthesiaMinutes, bool FromSurgeryDate)
     {
         public double? Minutes(DateTime? from, DateTime? to) => from is { } f && to is { } t ? (t - f).TotalMinutes : null;
     }
 
-    private static Case Timeline(AdmRow a, string clinic, DateTime date)
+    private static (DateTime? In, DateTime? OpStart, DateTime? OpEnd, DateTime? Out) OnTheClock(DateTime date, string? roomIn, string? opStart, string? opEnd, string? roomOut)
     {
         DateTime? last = null;
         DateTime? At(string? text)
@@ -124,15 +156,38 @@ public static class KpiCalculator
             last = at;
             return at;
         }
-        var roomIn = At(a.RoomStart);
-        var opStart = At(a.OpStart);
-        var opEnd = At(a.OpEnd);
-        var roomOut = At(a.RoomEnd);
-        return new Case(a, clinic, a.Row.OrRoom?.Trim() ?? "", date, roomIn, opStart, opEnd, roomOut, a.Row.OrReservationAt);
+        var i = At(roomIn);
+        var s = At(opStart);
+        var e = At(opEnd);
+        var o = At(roomOut);
+        return (i, s, e, o);
     }
 
-    public static KpiWeekResult Calculate(KpiWeek week, IReadOnlyList<AdmRow> weekRows, IReadOnlyList<AdmRow> pool, IReadOnlyList<KpiApprovalRow> approvals,
-        IReadOnlyList<KpiCancellationRow> cancellations, KpiWeekEntries entries, Config cfg)
+    private static Case FromAdmissions(AdmRow a, string clinic, DateTime date)
+    {
+        var (i, s, e, o) = OnTheClock(date, a.RoomStart, a.OpStart, a.OpEnd, a.RoomEnd);
+        return new Case(a.CaseKey, clinic, a.Row.OrRoom?.Trim() ?? "", date, i, s, e, o, a.Row.OrReservationAt, a.ReservedMinutes, Origin(a.Row.AdmittedFrom),
+            true, null, a.SurgeryDate.HasValue);
+    }
+
+    private static Case FromSsi(SsiRow s, AdmRow? a)
+    {
+        var date = s.Row.SurgeryDate!.Value.Date;
+        var (i, os, oe, o) = OnTheClock(date, s.Row.RoomIn, s.Row.OperationStart, s.Row.OperationEnd, s.Row.RoomOut);
+        double? anaes = null;
+        if (Clock(s.Row.AnaesthesiaStart) is { } x && Clock(s.Row.AnaesthesiaEnd) is { } y)
+        {
+            var m = (y - x).TotalMinutes;
+            if (m < 0) m += 1440;
+            if (m is > 0 and <= 720) anaes = m;
+        }
+        var specialty = Tidy(s.Row.Specialty);
+        return new Case(s.CaseKey, specialty == "" ? "(no specialty)" : specialty, s.Row.OrRoom?.Trim() ?? "", date, i, os, oe, o,
+            a?.Row.OrReservationAt, a?.ReservedMinutes, a is null ? null : Origin(a.Row.AdmittedFrom), a is not null, anaes, true);
+    }
+
+    public static KpiWeekResult Calculate(KpiWeek week, IReadOnlyList<AdmRow> weekRows, IReadOnlyList<AdmRow> pool, IReadOnlyList<SsiRow> ssi,
+        IReadOnlyList<KpiApprovalRow> approvals, IReadOnlyList<KpiCancellationRow> cancellations, KpiWeekEntries entries, Config cfg)
     {
         var weekStart = week.WeekStart.Date;
         var weekEnd = weekStart.AddDays(7);
@@ -190,9 +245,9 @@ public static class KpiCalculator
             .Where(h => h is >= 0).Select(h => h!.Value).ToArray();
         Put("D4", new KpiAgg("median", Samples: toInsurer), $"{toInsurer.Length:N0} requests · mean {F(Mean(toInsurer), "0.0")} hours");
 
-        // ── The pool: every file of the hospital, freshest row per request ────────
-        var byRequest = pool.Where(p => !string.IsNullOrWhiteSpace(p.Row.RequestNo)).GroupBy(p => p.Row.RequestNo!.Trim())
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.SourceWeek).ThenBy(p => p.Row.RowNo).First());
+        // ── The pool: every admissions file of the hospital, freshest row per request ────────
+        AdmRow Freshest(IEnumerable<AdmRow> g) => g.OrderByDescending(p => p.SourceWeek).ThenBy(p => p.Row.RowNo).First();
+        var byRequest = pool.Where(p => !string.IsNullOrWhiteSpace(p.Row.RequestNo)).GroupBy(p => p.Row.RequestNo!.Trim()).ToDictionary(g => g.Key, Freshest);
 
         // A8: ER requests that reached surgery within 14 days.
         bool ReachedSurgery(AdmRow r)
@@ -211,31 +266,55 @@ public static class KpiCalculator
         var d5Pending = d5.Count(p => string.IsNullOrWhiteSpace(p.OtReservationId) && !p.Performed);
         Put("D5", new KpiAgg("rate", d5Pending, d5.Count), $"{d5Pending} of {d5.Count} cleared requests of the last 30 days");
 
-        // ── Cases performed in the week (by surgery date, from the pool) ──────────
-        var caseSeen = new HashSet<string>();
-        var cases = pool.Where(p => p.Performed && InWeek(p.CaseDate) && listA.ContainsKey(Norm(p.Row.ClinicName)))
-            .OrderByDescending(p => p.SourceWeek).ThenBy(p => p.Row.RowNo)
-            .Where(p => caseSeen.Add(p.CaseKey))
-            .Select(p => Timeline(p, listA[Norm(p.Row.ClinicName)], p.CaseDate!.Value)).ToList();
-        var fromSurgeryDate = cases.Count(c => c.A.SurgeryDate.HasValue);
-        var otherClinicCases = pool.Where(p => p.Performed && InWeek(p.CaseDate) && !string.IsNullOrWhiteSpace(p.Row.ClinicName) && !listA.ContainsKey(Norm(p.Row.ClinicName)))
-            .Select(p => p.Row.ClinicName!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
+        // ── Cases performed in the week (by surgery date) ─────────────────────────
+        // The SSI report when one covers the week (from any upload of the hospital: a report often spans several weeks), matched to
+        // its admission request for the origin and the OR reservation; else the admissions files, as before the SSI report.
+        var byReservation = pool.Where(p => !string.IsNullOrWhiteSpace(p.OtReservationId)).GroupBy(p => p.OtReservationId!.Trim()).ToDictionary(g => g.Key, Freshest);
+        var byAdmission = pool.Where(p => !string.IsNullOrWhiteSpace(p.AdmissionNo)).GroupBy(p => p.AdmissionNo!.Trim()).ToDictionary(g => g.Key, Freshest);
+        var ssiInWeek = ssi.Where(s => InWeek(s.Row.SurgeryDate)).ToList();
+        var ssiDeleted = ssiInWeek.Count(s => Norm(s.Row.Status) == "DELETED");
+        var source = ssiInWeek.Count > 0 ? "ssi" : "admissions";
+        List<Case> cases;
+        int ssiRepeated = 0, ssiUploads = ssiInWeek.Select(s => s.Row.WeekId).Distinct().Count();
+        var otherClinicCases = new List<string>();
+        if (source == "ssi")
+        {
+            var kept = ssiInWeek.Where(s => Norm(s.Row.Status) != "DELETED").OrderByDescending(s => s.SourceWeek).ThenBy(s => s.Row.RowNo).ToList();
+            var ssiSeen = new HashSet<string>();
+            var unique = kept.Where(s => ssiSeen.Add(s.CaseKey)).ToList();
+            ssiRepeated = kept.Count - unique.Count;
+            cases = unique.Select(s => FromSsi(s,
+                (!string.IsNullOrWhiteSpace(s.Row.OtReservationId) ? byReservation.GetValueOrDefault(s.Row.OtReservationId!.Trim()) : null)
+                ?? (!string.IsNullOrWhiteSpace(s.Row.AdmissionNo) ? byAdmission.GetValueOrDefault(s.Row.AdmissionNo!.Trim()) : null)))
+                .OrderBy(c => c.Date).ThenBy(c => c.RoomIn).ToList();
+        }
+        else
+        {
+            var caseSeen = new HashSet<string>();
+            cases = pool.Where(p => p.Performed && InWeek(p.CaseDate) && listA.ContainsKey(Norm(p.Row.ClinicName)))
+                .OrderByDescending(p => p.SourceWeek).ThenBy(p => p.Row.RowNo)
+                .Where(p => caseSeen.Add(p.CaseKey))
+                .Select(p => FromAdmissions(p, listA[Norm(p.Row.ClinicName)], p.CaseDate!.Value)).ToList();
+            otherClinicCases = pool.Where(p => p.Performed && InWeek(p.CaseDate) && !string.IsNullOrWhiteSpace(p.Row.ClinicName) && !listA.ContainsKey(Norm(p.Row.ClinicName)))
+                .Select(p => p.Row.ClinicName!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
+        }
+        var fromSurgeryDate = cases.Count(c => c.FromSurgeryDate);
+        var matched = cases.Count(c => c.Matched);
 
-        // A1 / B1: OPD surgeries ÷ OPD consultations entered on the week.
-        var consult = (entries.OpdConsultations ?? []).Where(kv => listA.ContainsKey(Norm(kv.Key)))
-            .GroupBy(kv => listA[Norm(kv.Key)]).ToDictionary(g => g.Key, g => g.Sum(kv => kv.Value));
-        var opdCases = cases.Where(c => Norm(c.A.Row.AdmittedFrom) == "OPD").ToList();
-        var conversion = cfg.ClinicsA.Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(c => { var s = opdCases.Count(x => x.Clinic == c); int? n = consult.TryGetValue(c, out var v) ? v : null; return new KpiClinicConversion(c, s, n, n is > 0 ? (double)s / n.Value : null); })
-            .Where(c => c.Surgeries > 0 || c.Consultations is not null)
-            .OrderByDescending(c => c.Rate ?? -1).ThenByDescending(c => c.Surgeries).ToList();
-        var consultTotal = consult.Values.Sum();
-        var a1Num = opdCases.Count(c => consult.ContainsKey(c.Clinic));
-        Put("A1", new KpiAgg("rate", a1Num, consultTotal),
-            consult.Count == 0 ? "Enter the OPD consultations on the week" : $"{consult.Count} of {listA.Count} clinics with consultations entered · {opdCases.Count} OPD surgeries in all");
+        // A9: performed cases from OPD ÷ performed cases with a known origin.
+        var opdCases = cases.Count(c => c.Origin == "OPD");
+        var erCases = cases.Count(c => c.Origin == "ER");
+        var originUnknown = cases.Count - opdCases - erCases;
+        Put("A9", new KpiAgg("rate", opdCases, opdCases + erCases), $"OPD {opdCases:N0} · ER {erCases:N0} · origin unknown {originUnknown:N0} of {cases.Count:N0} cases");
+        var origins = cases.GroupBy(c => c.Clinic).Select(g =>
+        {
+            int o = g.Count(c => c.Origin == "OPD"), e = g.Count(c => c.Origin == "ER");
+            return new KpiOriginCount(g.Key, g.Count(), o, e, g.Count() - o - e, Ratio(o, o + e));
+        }).OrderByDescending(x => x.Cases).ThenBy(x => x.Clinic).ToList();
 
         // ── Intra-op (C) ──────────────────────────────────────────────────────────
-        Put("C1", new KpiAgg("count", Sum: cases.Count), $"OPD {opdCases.Count:N0} · ER {cases.Count(c => Norm(c.A.Row.AdmittedFrom) == "ER"):N0}");
+        Put("C1", new KpiAgg("count", Sum: cases.Count), $"OPD {opdCases:N0} · ER {erCases:N0}" + (originUnknown > 0 ? $" · origin unknown {originUnknown:N0}" : "")
+            + (source == "ssi" ? " · SSI report" : " · admissions file (no SSI report)"));
         var room = cases.Select(c => c.Minutes(c.RoomIn, c.RoomOut)).Where(m => m is > 0 and <= 720).Select(m => m!.Value).ToList();
         var op = cases.Select(c => c.Minutes(c.OpStart, c.OpEnd)).Where(m => m is > 0 and <= 720).Select(m => m!.Value).ToList();
         var prep = cases.Select(c => c.Minutes(c.RoomIn, c.OpStart)).Where(m => m is >= 0 and <= 120).Select(m => m!.Value).ToArray();
@@ -278,16 +357,24 @@ public static class KpiCalculator
         var withRes = cases.Where(c => c.ResStart.HasValue && c.RoomIn.HasValue).ToList();
         Put("C10", new KpiAgg("rate", withRes.Count(c => !OnTime(c)), withRes.Count));
 
-        var booked = cases.Where(c => c.A.ReservedMinutes is > 0 && c.Minutes(c.RoomIn, c.RoomOut) is > 0 and <= 720)
-            .Select(c => c.Minutes(c.RoomIn, c.RoomOut)!.Value / c.A.ReservedMinutes!.Value).ToList();
+        var booked = cases.Where(c => c.ReservedMinutes is > 0 && c.Minutes(c.RoomIn, c.RoomOut) is > 0 and <= 720)
+            .Select(c => c.Minutes(c.RoomIn, c.RoomOut)!.Value / c.ReservedMinutes!.Value).ToList();
         var within = booked.Count(x => x is >= 0.85 and <= 1.15);
         double? overrun = Ratio(booked.Count(x => x > 1.15), booked.Count), early = Ratio(booked.Count(x => x < 0.85), booked.Count);
         Put("C11", new KpiAgg("rate", within, booked.Count), $"overrun {P(overrun)} · early finish {P(early)}");
 
-        // C13: room minutes inside the staffed session ÷ staffed minutes.
+        // C12: cases entering the room outside the staffed session.
         var ops = cfg.Ops;
+        var hoursSet = ops.SessionStart is { } hs && ops.SessionEnd is { } he && he > hs && ops.WorkingDays.Count > 0;
+        var withIn = cases.Where(c => c.RoomIn.HasValue).ToList();
+        bool OutOfHours(Case c) => !ops.WorkingDays.Contains((int)c.RoomIn!.Value.DayOfWeek) || c.RoomIn!.Value.TimeOfDay < ops.SessionStart || c.RoomIn!.Value.TimeOfDay >= ops.SessionEnd;
+        var outOfHours = hoursSet ? withIn.Count(OutOfHours) : 0;
+        Put("C12", new KpiAgg("rate", outOfHours, hoursSet ? withIn.Count : 0),
+            hoursSet ? $"{outOfHours:N0} of {withIn.Count:N0} cases outside {ops.SessionStart:hh\\:mm}–{ops.SessionEnd:hh\\:mm} on working days" : "Set the session hours and working days in Settings → Hospitals");
+
+        // C13: room minutes inside the staffed session ÷ staffed minutes.
         var opsRooms = ops.Rooms.Select(Norm).Where(r => r != "").ToHashSet();
-        var sessionsSet = opsRooms.Count > 0 && ops.SessionStart is { } ss && ops.SessionEnd is { } se && se > ss && ops.WorkingDays.Count > 0;
+        var sessionsSet = opsRooms.Count > 0 && hoursSet;
         int? staffed = null;
         var usedByRoom = new Dictionary<string, double>();
         if (sessionsSet)
@@ -306,10 +393,17 @@ public static class KpiCalculator
         Put("C13", new KpiAgg("rate", usedByRoom.Values.Sum(), staffed ?? 0),
             sessionsSet ? $"{usedByRoom.Values.Sum():N0} of {staffed:N0} staffed minutes · {opsRooms.Count} rooms" : "Set the OR rooms and session hours in Settings → Hospitals");
 
-        // C14: entered on the week.
-        var anaesN = entries.AnaesthesiaMinutes is null ? 0 : Math.Max(1, entries.AnaesthesiaCases ?? 1);
-        Put("C14", new KpiAgg("mean", Sum: (entries.AnaesthesiaMinutes ?? 0) * anaesN, N: anaesN),
-            entries.AnaesthesiaMinutes is null ? "Enter the average anaesthesia duration on the week" : $"{anaesN} case(s), entered");
+        // C14: from the SSI report's anaesthesia times; for a week with no SSI report, the duration entered on the week.
+        var anaesMin = cases.Where(c => c.AnaesthesiaMinutes.HasValue).Select(c => c.AnaesthesiaMinutes!.Value).ToList();
+        if (source == "ssi")
+            Put("C14", new KpiAgg("mean", Sum: anaesMin.Sum(), N: anaesMin.Count),
+                anaesMin.Count == 0 ? "No anaesthesia start / end times in the SSI report" : $"{anaesMin.Count:N0} of {cases.Count:N0} cases with anaesthesia times · median {F(KpiMath.Median(anaesMin), "0")} min");
+        else
+        {
+            var anaesN = entries.AnaesthesiaMinutes is null ? 0 : Math.Max(1, entries.AnaesthesiaCases ?? 1);
+            Put("C14", new KpiAgg("mean", Sum: (entries.AnaesthesiaMinutes ?? 0) * anaesN, N: anaesN),
+                entries.AnaesthesiaMinutes is null ? "Upload the SSI report, or enter the average anaesthesia duration on the week" : $"{anaesN} case(s), entered on the week");
+        }
 
         var rooms = cases.Where(c => c.Room != "").GroupBy(c => c.Room, StringComparer.OrdinalIgnoreCase).Select(g =>
         {
@@ -335,11 +429,11 @@ public static class KpiCalculator
         var typed = approvals.Where(a => InWeek(a.ApprovalDate) && types.Contains(Norm(a.ApprovalType)) && listB.ContainsKey(Norm(StripPrefix(a.ClinicName))))
             .OrderBy(a => a.RowNo).ToList();
         var apprSeen = new HashSet<string>();
-        var unique = typed.Where(a => string.IsNullOrWhiteSpace(a.ApprovalNo) || apprSeen.Add(a.ApprovalNo.Trim())).ToList();
-        var dupApprovalNo = typed.Count - unique.Count;
+        var unique2 = typed.Where(a => string.IsNullOrWhiteSpace(a.ApprovalNo) || apprSeen.Add(a.ApprovalNo.Trim())).ToList();
+        var dupApprovalNo = typed.Count - unique2.Count;
         bool AlreadyApproved(KpiApprovalRow a) => St(a) == "DISAPPROVED" && Norm(a.ReasonCategory).StartsWith("APPROVED", StringComparison.Ordinal);
-        var inScope = unique.Where(a => !AlreadyApproved(a)).ToList();
-        var dupRejections = unique.Count - inScope.Count;
+        var inScope = unique2.Where(a => !AlreadyApproved(a)).ToList();
+        var dupRejections = unique2.Count - inScope.Count;
         KpiApprovalGroup Group(string name, IEnumerable<KpiApprovalRow> rows)
         {
             var l = rows.ToList();
@@ -369,78 +463,92 @@ public static class KpiCalculator
             .Select(g => Group(DoctorDisplay(StripPrefix(g.First().DoctorName)), g))
             .Where(g => g.DisApproved > 0).OrderByDescending(g => g.DisApproved).ThenByDescending(g => g.Rate).Take(20).ToList();
         var fromReport = approvals.Any(a => !string.IsNullOrWhiteSpace(a.ReasonCategory));
-        static string? ReportCategory(string? c)
+        // The rejection categories of the settings; the report's own category ("Policy Issue") gets the first one its text contains.
+        var rejCats = cfg.RejectionCategories.Where(c => !string.Equals(c, KpiCatalog.Unclassified, StringComparison.OrdinalIgnoreCase)).ToList();
+        string? ReportCategory(string? c)
         {
             var n = Norm(c);
-            return n == "" ? null : n.Contains("POLICY") ? "Policy" : n.Contains("MEDICAL") ? "Medical" : n.Contains("TECHNICAL") ? "Technical" : "Unclassified";
+            if (n == "") return null;
+            return rejCats.FirstOrDefault(x => Norm(x) != "" && n.Contains(Norm(x), StringComparison.Ordinal)) ?? KpiCatalog.Unclassified;
         }
+        var rejRules = cfg.RejectionRules.Where(r => string.Equals(r.Category, KpiCatalog.Unclassified, StringComparison.OrdinalIgnoreCase)
+                                                     || rejCats.Any(c => string.Equals(c, r.Category, StringComparison.OrdinalIgnoreCase))).ToList();
         var rejections = inScope.Where(a => St(a) == "DISAPPROVED").Select((a, i) =>
         {
             var no = a.ApprovalNo?.Trim() ?? $"row {a.RowNo}";
             var fromSheet = ReportCategory(a.ReasonCategory);
-            var rule = fromSheet is null ? MatchRule(a.LastRemark, cfg.RejectionRules) : null;
-            var cat = fromSheet ?? (rule is not null && KpiCatalog.RejectionCategories.Contains(rule.Category) ? rule.Category : "Unclassified");
+            var rule = fromSheet is null ? MatchRule(a.LastRemark, rejRules) : null;
+            var cat = fromSheet ?? (rule is null ? KpiCatalog.Unclassified
+                : rejCats.FirstOrDefault(c => string.Equals(c, rule.Category, StringComparison.OrdinalIgnoreCase)) ?? KpiCatalog.Unclassified);
             return new KpiRejection(i + 1, no, a.ApprovalDate is null ? null : D(a.ApprovalDate), StripPrefix(a.ClinicName), DoctorDisplay(StripPrefix(a.DoctorName)),
                 StripPrefix(a.CompanyName), a.LastRemark, cat, fromSheet is not null ? "report" : rule?.Phrase);
         }).ToList();
-        var reasons = KpiCatalog.RejectionCategories.Select(c => new KpiReasonCount(c, rejections.Count(r => r.Category == c), Ratio(rejections.Count(r => r.Category == c), rejections.Count))).ToList();
-        var unclassified = rejections.Count(r => r.Category == "Unclassified" && r.Rule is null);
+        var rejAll = rejCats.Append(KpiCatalog.Unclassified).ToList();
+        var reasons = rejAll.Select(c => new KpiReasonCount(c, rejections.Count(r => r.Category == c), Ratio(rejections.Count(r => r.Category == c), rejections.Count))).ToList();
+        var unclassified = rejections.Count(r => r.Category == KpiCatalog.Unclassified && r.Rule is null);
 
         // ── Same-day cancellations (hand form) ────────────────────────────────────
+        var cxCats = cfg.CancellationCategories.Where(c => !string.Equals(c.Name, KpiCatalog.Unclassified, StringComparison.OrdinalIgnoreCase)).ToList();
+        var cxAll = cxCats.Select(c => c.Name).Append(KpiCatalog.Unclassified).ToList();
+        var noShowCats = cxCats.Where(c => c.NoShow).Select(c => c.Name).ToHashSet();
+        DateTime? Swapped(DateTime d) => d.Day <= 12 && d.Day != d.Month ? new DateTime(d.Year, d.Day, Math.Min(d.Month, DateTime.DaysInMonth(d.Year, d.Day))) is var s && s.Day == d.Month ? s : null : null;
         var cxCases = new List<KpiCancellationCase>();
-        int counted = 0, cxOutside = 0, cxNoDate = 0, yes = 0, noShow = 0, reasonMissing = 0, reasonInvalid = 0, reschedBlank = 0, reschedInvalid = 0;
-        var reasonCounts = KpiCatalog.CancellationReasons.ToDictionary(r => r, _ => 0);
+        int counted = 0, cxOutside = 0, cxNoDate = 0, cxOtherFormat = 0, cxSwapped = 0, cxAmbiguous = 0, yes = 0, noShow = 0, reasonUnclassified = 0, reschedBlank = 0, reschedInvalid = 0;
+        var reasonCounts = cxAll.ToDictionary(r => r, _ => 0);
         foreach (var c in cancellations.OrderBy(c => c.RowNo))
         {
             if (string.IsNullOrWhiteSpace(c.PatientName)) continue;
-            string? problem = null;
+            string? problem = null, category = null, rule = null;
             var ok = false;
-            if (c.CancelledOn is null) { cxNoDate++; problem = "No readable date"; }
-            else if (!InWeek(c.CancelledOn)) { cxOutside++; problem = "Outside the reporting week"; }
+            if (c.CancelledOn is null)
+            {
+                cxNoDate++;
+                if (c.DateNote == "other-format") { cxOtherFormat++; problem = "The date fits the other date format, not the one chosen on import"; }
+                else problem = "No readable date";
+            }
+            else if (!InWeek(c.CancelledOn))
+            {
+                cxOutside++;
+                if (Swapped(c.CancelledOn.Value) is { } sw && InWeek(sw)) { cxSwapped++; problem = $"Outside the week, but inside it read the other way ({sw:dd/MM/yyyy}): check the date format"; }
+                else problem = "Outside the reporting week";
+            }
             else ok = true;
             if (ok)
             {
                 counted++;
-                var reason = KpiCatalog.CancellationReasons.FirstOrDefault(r => Norm(r) == Norm(c.Reason));
-                if (string.IsNullOrWhiteSpace(c.Reason)) { reasonMissing++; problem = "Reason not chosen"; }
-                else if (reason is null) { reasonInvalid++; problem = "Reason not from the list"; }
-                else { reasonCounts[reason]++; if (reason == KpiCatalog.NoShowReason) noShow++; }
+                if (c.DateNote == "ambiguous") cxAmbiguous++;
+                (category, rule) = CancellationCategory(c.Reason, c.SpecifyReason, cxCats, cfg.CancellationRules);
+                reasonCounts[category]++;
+                if (noShowCats.Contains(category)) noShow++;
+                if (category == KpiCatalog.Unclassified) { reasonUnclassified++; problem = string.IsNullOrWhiteSpace(c.Reason) && string.IsNullOrWhiteSpace(c.SpecifyReason) ? "Reason not given" : "Reason matched no category"; }
                 var r = Norm(c.Rescheduled);
                 if (r == "YES") yes++;
                 else if (r == "") reschedBlank++;
                 else if (r != "NO") { reschedInvalid++; problem ??= "Rescheduled is not Yes or No"; }
             }
             cxCases.Add(new KpiCancellationCase(c.RowNo, c.CancelledOn is null ? c.DateText : D(c.CancelledOn), c.PatientId, c.PatientName, c.Surgeon, c.ProcedureName,
-                c.Reason, c.SpecifyReason, c.Rescheduled, ok, problem));
+                c.Reason, c.SpecifyReason, c.Rescheduled, ok, problem, category, rule));
         }
-        var withReason = reasonCounts.Values.Sum();
-        var cxReasons = KpiCatalog.CancellationReasons.Select(r => new KpiReasonCount(r, reasonCounts[r], Ratio(reasonCounts[r], withReason))).ToList();
+        var cxReasons = cxAll.Select(r => new KpiReasonCount(r, reasonCounts[r], Ratio(reasonCounts[r], counted))).ToList();
+        var casesSource = week.ElectiveCasesPerformed is not null ? "typed" : source;
         var performed = week.ElectiveCasesPerformed ?? cases.Count;
         var scheduled = performed + counted;
         Put("A6", new KpiAgg("rate", counted, scheduled),
-            $"{counted} cancelled of {scheduled} scheduled · cases performed {performed}{(week.ElectiveCasesPerformed is null ? " (from the admissions file)" : " (typed)")}");
+            $"{counted} cancelled of {scheduled} scheduled · cases performed {performed}" + casesSource switch
+            {
+                "typed" => " (typed)", "ssi" => " (SSI report)", _ => " (admissions file: no SSI report)",
+            });
         Put("A7", new KpiAgg("rate", yes, counted));
         Put("D6", new KpiAgg("rate", noShow, scheduled));
         var a6 = Ratio(counted, scheduled);
         var a7 = Ratio(yes, counted);
 
         // ── KPI values ────────────────────────────────────────────────────────────
-        var kpis = KpiCatalog.All.Select(d =>
-        {
-            var (agg, detail) = aggs[d.Code];
-            var v = agg.Value;
-            if (d.Agg == "rate" && agg.Den == 0) v = null;
-            if (d.Code == "C14" && entries.AnaesthesiaMinutes is null) v = null;
-            var (baseline, target) = cfg.Targets.GetValueOrDefault(d.Code);
-            var stat = v is null ? "nodata" : target is null || d.Better == "none" ? "none" : (d.Better == "higher" ? v >= target : v <= target) ? "on" : "off";
-            int? num = d.Agg == "rate" ? (int)Math.Round(agg.Num) : null, den = d.Agg == "rate" ? (int)Math.Round(agg.Den) : null;
-            int? basis = d.Agg switch { "rate" => den, "mean" => agg.N, "median" => agg.Samples?.Length ?? 0, _ => (int)agg.Sum };
-            return new KpiValue(d.Code, d.Group, d.Name, d.Unit, d.Better, d.Method, d.Source, v, num, den, basis, detail, baseline, target, stat,
-                v is null || target is null ? null : Math.Abs(v.Value - target.Value), agg);
-        }).ToList();
+        var kpis = Values(cfg, aggs);
 
         // ── Data checks ───────────────────────────────────────────────────────────
-        var consultMissing = listA.Count - consult.Count;
+        var ssiHint = "Matched by OTReservationID, then AdmissionNo, to the admission requests of every uploaded week of this hospital. " +
+                      "Unmatched cases have no origin (left out of A9) and no reserved start or duration (left out of C7–C11).";
         var checks = new List<KpiCheck>
         {
             new("Hospital and reporting week", $"{cfg.Hospital.Name} · {weekStart:dd/MM/yyyy} – {weekStart.AddDays(6):dd/MM/yyyy} ({(week.WeekStartFixed ? "set manually" : "automatic")})", "OK",
@@ -453,13 +561,28 @@ public static class KpiCalculator
             new("Unique admission requests used (list A clinics)", $"{reqs.Count:N0} (OPD {opd.Count:N0} · ER {er.Count:N0})", reqs.Count == 0 ? "CHECK" : "OK", "Clinic list A is in Settings → Clinics."),
             new("Requests that are neither OPD nor ER", $"{reqs.Count - opd.Count - er.Count:N0}", reqs.Count - opd.Count - er.Count == 0 ? "OK" : "CHECK",
                 "Unexpected value in 'Admitted From ER'. Such requests are not counted in the OPD or ER KPIs."),
-            new("Cases performed in the week (Procedure ID, surgery date in the week)", $"{cases.Count:N0} — surgery date from Surgery Date {fromSurgeryDate:N0} · from the OR reservation {cases.Count - fromSurgeryDate:N0}",
-                cases.Count == 0 ? "LOOK" : "OK", "Read from every uploaded week of this hospital, so a surgery this week of an earlier request counts too."),
-            new("Clinics with surgeries this week that are NOT in list A", otherClinicCases.Count == 0 ? "0" : $"{otherClinicCases.Count}: {string.Join(", ", otherClinicCases)}",
-                otherClinicCases.Count == 0 ? "OK" : "LOOK", "A clinic name changed or a new surgical clinic appeared. If it belongs in scope, add it to list A."),
-            new("Cases with room and operation times", $"{cases.Count(c => c.RoomIn.HasValue && c.RoomOut.HasValue):N0} of {cases.Count:N0}", "INFO", "Cases without Room Time Start / End are left out of the intra-op times."),
-            new("OPD consultations entered (A1)", $"{consult.Count} of {listA.Count} clinics", consult.Count == 0 ? "TO DO" : consultMissing > 0 ? "LOOK" : "OK",
-                "Enter them on the week (Week details → OPD consultations). A1 counts only the clinics that have them."),
+            source == "ssi"
+                ? new("Cases performed: source", $"SSI report · {cases.Count:N0} cases from {ssiInWeek.Count:N0} rows dated in the week ({ssiDeleted:N0} Deleted left out · {ssiRepeated:N0} more rows of a case)",
+                    cases.Count == 0 ? "LOOK" : "OK", ssiUploads > 1 ? $"Rows of this week come from {ssiUploads} SSI uploads of this hospital; the latest upload of a case is used." :
+                    "Surgical volume, A9, the intra-op KPIs and the cancellation rate's cases performed come from the SSI report rows dated in the week, whichever week they were uploaded with.")
+                : new("Cases performed: source", $"No SSI report covers this week · {cases.Count:N0} cases from the admissions files (Procedure ID, surgery date in the week)",
+                    "LOOK", "Spec v1.1 takes surgical volume and the intra-op KPIs from the SSI report. Upload the SSI report of this week (with this week or another one: it is matched by Surgery Date)."),
+            source == "ssi"
+                ? new("SSI cases matched to an admission request (origin and OR reservation)", $"{matched:N0} of {cases.Count:N0}", matched == cases.Count ? "OK" : "LOOK", ssiHint)
+                : new("Cases performed with the surgery date from Surgery Date", $"{fromSurgeryDate:N0} of {cases.Count:N0} (the others from the OR reservation)", "INFO",
+                    "Read from every uploaded week of this hospital, so a surgery this week of an earlier request counts too."),
+            new("Cases with no OPD / ER origin (left out of A9)", $"{originUnknown:N0} of {cases.Count:N0}", originUnknown == 0 ? "OK" : "LOOK",
+                source == "ssi" ? "The SSI report has no origin: it comes from the matched admission request's Admitted From ER. Upload the admissions files of the weeks the requests were made." :
+                "Unexpected value in 'Admitted From ER'."),
+        };
+        if (source == "admissions")
+            checks.Add(new("Clinics with surgeries this week that are NOT in list A", otherClinicCases.Count == 0 ? "0" : $"{otherClinicCases.Count}: {string.Join(", ", otherClinicCases)}",
+                otherClinicCases.Count == 0 ? "OK" : "LOOK", "A clinic name changed or a new surgical clinic appeared. If it belongs in scope, add it to list A."));
+        checks.AddRange(
+        [
+            new("Cases with room and operation times", $"{cases.Count(c => c.RoomIn.HasValue && c.RoomOut.HasValue):N0} of {cases.Count:N0}", "INFO",
+                source == "ssi" ? "Cases without room in / room out in the SSI report are left out of the intra-op times." : "Cases without Room Time Start / End are left out of the intra-op times."),
+            new("Cases with a reserved start (C7–C10)", $"{withRes.Count:N0} of {cases.Count:N0}", "INFO", "From the matched admission request's OR Reservation Start Date&Time."),
             new("OPD doctors not on the surgeon roster", $"{extraDoctors:N0} doctors", "INFO", "Shown with the name in the report. Their cases count in every total."),
             new("Approval Desk: rows read", $"{approvals.Count:N0}", approvals.Count == 0 ? "CHECK" : "OK", "0 = no Approval Desk file (use sheet 'All')."),
             new("Approval Desk: approvals dated outside the week, or without a date (left out)", $"{approvalsOutside:N0} outside · {noApprovalDate:N0} without a date",
@@ -472,31 +595,92 @@ public static class KpiCalculator
             new("Rejection categories", fromReport ? "From the report's rejection reasons sheet" : $"From the rejection reason mapping · {unclassified} of {rejections.Count} matched no rule",
                 !fromReport && unclassified > 0 ? "TO DO" : "OK", "Rejections without a category count as Unclassified, so the split adds up to A2."),
             new("Cancellations in the week", $"{counted} (outside the week {cxOutside} · no readable date {cxNoDate})",
-                cxNoDate > 0 ? "CHECK" : counted == 0 || cxOutside > 0 ? "LOOK" : "OK", "Dates are read day/month/year. Rows from another week are ignored."),
-            new("Cancellation reason chosen", $"{counted - reasonMissing - reasonInvalid} of {counted}", reasonInvalid > 0 ? "CHECK" : reasonMissing > 0 ? "TO DO" : "OK",
-                "Fill the Cancellation reason column of the form with one of: " + string.Join(", ", KpiCatalog.CancellationReasons) + "."),
+                cxNoDate > 0 ? "CHECK" : counted == 0 || cxOutside > 0 ? "LOOK" : "OK",
+                "Dates are read with the format chosen when the file was added (DD/MM/YYYY unless MM/DD/YYYY was chosen). Rows from another week are ignored."),
+            new("Cancellation dates that fit only the other date format (not read)", $"{cxOtherFormat}", cxOtherFormat > 0 ? "CHECK" : "OK",
+                "Add the cancellation file again and choose the other date format."),
+            new("Cancellation dates outside the week that fall inside it read the other way", $"{cxSwapped}", cxSwapped > 0 ? "CHECK" : "OK",
+                "Day and month may be swapped: check the form's date format, then add the file again with the right one."),
+            new("Ambiguous cancellation dates (day and month both 12 or less), read with the chosen format", $"{cxAmbiguous} of {counted}", "INFO", ""),
+            new("Cancellation reason categorised", $"{counted - reasonUnclassified} of {counted}", reasonUnclassified > 0 ? "TO DO" : "OK",
+                "Each reason gets a category from the cancellation reason mapping (Settings): the reason itself when it is a category, else the first rule whose phrase the reason or specify-reason text contains. The others are Unclassified."),
             new("Rescheduled Yes / No chosen", $"{counted - reschedBlank - reschedInvalid} of {counted}", reschedInvalid > 0 ? "CHECK" : reschedBlank > 0 ? "TO DO" : "OK",
                 "Blank counts as not rescheduled."),
-            new("Cases performed for the cancellation rate", week.ElectiveCasesPerformed is { } typedCases ? $"{typedCases:N0} (typed on the week)" : $"{cases.Count:N0} (from the admissions file)",
-                "INFO", "Type a number on the week only to override the count from the file."),
-            new("OR sessions for utilisation (C13)", sessionsSet ? $"{opsRooms.Count} rooms · {ops.SessionStart:hh\\:mm}–{ops.SessionEnd:hh\\:mm}" : "not set",
+            new("Cases performed for the cancellation rate", casesSource switch
+                {
+                    "typed" => $"{week.ElectiveCasesPerformed:N0} (typed on the week)", "ssi" => $"{cases.Count:N0} (SSI report)", _ => $"{cases.Count:N0} (admissions file: no SSI report)",
+                }, "INFO", "Type a number on the week only to override the count."),
+            new("OR sessions for out-of-hours (C12) and utilisation (C13)", sessionsSet ? $"{opsRooms.Count} rooms · {ops.SessionStart:hh\\:mm}–{ops.SessionEnd:hh\\:mm}" : hoursSet ? "hours set, no rooms" : "not set",
                 sessionsSet ? "OK" : "LOOK", "Set the OR rooms and session hours in Settings → Hospitals."),
-            new("Anaesthesia duration entered (C14)", entries.AnaesthesiaMinutes is { } am ? $"{am:0.#} min" : "not entered", entries.AnaesthesiaMinutes is null ? "TO DO" : "OK",
-                "Not in the three files: enter it on the week."),
-        };
+            source == "ssi"
+                ? new("Cases with anaesthesia start and end (C14)", $"{anaesMin.Count:N0} of {cases.Count:N0}", anaesMin.Count == 0 ? "LOOK" : "OK",
+                    "From the SSI report. With none, C14 is N/A (spec v1.1: no other source).")
+                : new("Anaesthesia duration entered (C14)", entries.AnaesthesiaMinutes is { } am ? $"{am:0.#} min" : "not entered", entries.AnaesthesiaMinutes is null ? "TO DO" : "OK",
+                    "No SSI report covers this week: enter it on the week, or upload the SSI report."),
+        ]);
 
         var summary = Summary(week, cfg.Hospital, "", kpis.ToDictionary(k => k.Code, k => k.Value));
         return new KpiWeekResult(
             summary with { Status = checks.Any(c => c.Status == "CHECK") ? "CHECK" : "READY" },
             kpis,
-            new KpiOpd(opd.Count, reserved, conversion, ByClinic(opd, r => r.Reserved), doctors,
+            new KpiOpd(opd.Count, reserved, ByClinic(opd, r => r.Reserved), doctors,
                 Above(toClear, clearLimit), Above(toRes, resLimit), clearLimit, resLimit),
             new KpiEr(er.Count, erReached, ByClinic(er, ReachedSurgery)),
             new KpiInsurance(statuses, decided, byClinicAppr, byDoctor, reasons, rejections.Count, dupRejections, fromReport, rejections),
-            new KpiBooking(counted, performed, week.ElectiveCasesPerformed is not null, yes, noShow, a6, a7,
+            new KpiBooking(counted, performed, week.ElectiveCasesPerformed is not null, casesSource, yes, noShow, a6, a7,
                 a6 is null ? null : a6 - a6 * (a7 ?? 0), a6 is null ? null : a6 * (a7 ?? 0), cxReasons, cxCases),
-            new KpiIntraOp(cases.Count, cases.Count(c => c.RoomIn.HasValue && c.RoomOut.HasValue), rooms, caseClinics, overrun, early, staffed, sessionsSet),
-            entries, cfg.ClinicsA.ToList(), checks, KpiCatalog.RejectionCategories, KpiCatalog.CancellationReasons);
+            new KpiIntraOp(source, cases.Count, cases.Count(c => c.RoomIn.HasValue && c.RoomOut.HasValue), rooms, caseClinics, overrun, early, staffed, sessionsSet,
+                matched, opdCases, erCases, originUnknown, origins),
+            entries, cfg.ClinicsA.ToList(), checks, rejAll, cxAll);
+    }
+
+    /// <summary>Every KPI of the catalog from its aggregate, with its target and status.</summary>
+    private static List<KpiValue> Values(Config cfg, Dictionary<string, (KpiAgg Agg, string? Detail)> aggs) => KpiCatalog.All.Select(d =>
+    {
+        var (agg, detail) = aggs.TryGetValue(d.Code, out var x) ? x : (new KpiAgg(d.Agg), null);
+        var v = agg.Value;
+        if (d.Agg == "rate" && agg.Den == 0) v = null;
+        var (baseline, target) = cfg.Targets.GetValueOrDefault(d.Code);
+        var stat = v is null ? "nodata" : target is null || d.Better == "none" ? "none" : (d.Better == "higher" ? v >= target : v <= target) ? "on" : "off";
+        int? num = d.Agg == "rate" ? (int)Math.Round(agg.Num) : null, den = d.Agg == "rate" ? (int)Math.Round(agg.Den) : null;
+        int? basis = d.Agg switch { "rate" => den, "mean" => agg.N, "median" => agg.Samples?.Length ?? 0, _ => (int)agg.Sum };
+        return new KpiValue(d.Code, d.Group, d.Name, d.Unit, d.Better, d.Method, d.Source, v, num, den, basis, detail, baseline, target, stat,
+            v is null || target is null ? null : Math.Abs(v.Value - target.Value), agg);
+    }).ToList();
+
+    /// <summary>
+    /// A week imported from a compiled WDS workbook: only its KPI values, no rows. Each value counts as one unit when weeks or
+    /// hospitals are added up (rolling values, the group), since the workbook has no numerators or denominators.
+    /// </summary>
+    public static KpiWeekResult Imported(KpiWeek week, Config cfg, IReadOnlyDictionary<string, double?> values)
+    {
+        var aggs = new Dictionary<string, (KpiAgg Agg, string? Detail)>();
+        foreach (var d in KpiCatalog.All)
+        {
+            if (values.GetValueOrDefault(d.Code) is not { } v) continue;
+            aggs[d.Code] = (d.Agg switch
+            {
+                "rate" => new KpiAgg("rate", v, 1),
+                "mean" => new KpiAgg("mean", Sum: v, N: 1),
+                "median" => new KpiAgg("median", Samples: [v]),
+                _ => new KpiAgg("count", Sum: v),
+            }, $"imported from {week.ImportedFrom}");
+        }
+        var kpis = Values(cfg, aggs);
+        var checks = new List<KpiCheck>
+        {
+            new("Imported week", $"{values.Count(v => v.Value.HasValue)} KPI values from {week.ImportedFrom}", "INFO",
+                "Only the KPI values of the compiled WDS workbook (KPI Ref week columns): no rows, breakdowns or lists. Add the week's files to replace it."),
+        };
+        var summary = Summary(week, cfg.Hospital, "IMPORTED", kpis.ToDictionary(k => k.Code, k => k.Value));
+        var rejAll = cfg.RejectionCategories.Append(KpiCatalog.Unclassified).ToList();
+        var cxAll = cfg.CancellationCategories.Select(c => c.Name).Append(KpiCatalog.Unclassified).ToList();
+        return new KpiWeekResult(summary, kpis,
+            new KpiOpd(0, 0, [], [], [], [], null, null), new KpiEr(0, 0, []),
+            new KpiInsurance([], 0, [], [], [], 0, 0, false, []),
+            new KpiBooking(0, 0, false, "none", 0, 0, null, null, null, null, [], []),
+            new KpiIntraOp("none", 0, 0, [], [], null, null, null, false, 0, 0, 0, 0, []),
+            new KpiWeekEntries(null, null), cfg.ClinicsA.ToList(), checks, rejAll, cxAll);
     }
 
     private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
@@ -505,5 +689,6 @@ public static class KpiCalculator
     public static KpiWeekSummary Summary(KpiWeek w, KpiHospitalRef hospital, string status, Dictionary<string, double?> kpis) =>
         new(w.Id, hospital, w.Title, D(w.WeekStart), D(w.WeekStart.AddDays(6)), w.WeekStartFixed, w.ElectiveCasesPerformed,
             w.AdmissionFile, w.AdmissionRows, w.ApprovalFile, w.ApprovalRows, w.CancellationFile, w.CancellationRows,
+            w.SsiFile, w.SsiRows, w.Imported, w.ImportedFrom,
             w.CreatedBy, w.CreatedAt, w.UpdatedBy, w.UpdatedAt, kpis, status);
 }

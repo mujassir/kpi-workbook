@@ -5,7 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom, map } from 'rxjs';
 import { Api } from '../core/api';
 import { Auth, Role, toApiError } from '../core/auth';
-import { GROUP_NAMES, HospitalDto, REJECTION_CATEGORIES, RuleDto, Settings, SurgeonDto, TargetDto, UserDto } from '../core/models';
+import { CategoryDto, GROUP_NAMES, HospitalDto, RuleDto, Settings, SurgeonDto, TargetDto, UNCLASSIFIED, UserDto } from '../core/models';
 import { HospitalStore } from '../core/hospital';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
@@ -34,7 +34,7 @@ abstract class SettingsSection {
 
   constructor() { effect(() => { const s = this.res.value(); if (s) this.fill(s); }); }
 
-  protected async put(body: Partial<Record<'clinicsA' | 'clinicsB' | 'targets' | 'surgeons' | 'rejectionRules', unknown>>): Promise<void> {
+  protected async put(body: Partial<Record<'clinicsA' | 'clinicsB' | 'targets' | 'surgeons' | 'rejectionRules' | 'rejectionCategories' | 'cancellationCategories' | 'cancellationRules', unknown>>): Promise<void> {
     await this.call(() => firstValueFrom(this.api.put<Settings>('kpi/settings', { ...body, hospital: this.scope() })),
       this.scope() ? `Saved. ${this.hospitals.list.value()?.find(h => h.slug === this.scope())?.name ?? 'The hospital'}'s weeks were recalculated.` : 'Saved. Every week was recalculated.');
   }
@@ -53,6 +53,8 @@ const BAR = `
 const ACTIONS = `
   <button class="btn primary" type="button" (click)="save()" [disabled]="busy()">{{ busy() ? 'Saving and recalculating…' : 'Save' }}</button>`;
 const STYLES = `
+  .cat-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .cat-head h2 { margin: 0 0 6px; }
   textarea { width: 100%; font: inherit; box-sizing: border-box; }
   table.tg { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
   table.tg td, table.tg th { padding: 6px; border-bottom: 1px solid var(--border); text-align: left; }
@@ -68,6 +70,8 @@ const STYLES = `
   .icon:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-strong); }
   .icon:disabled { opacity: .35; cursor: default; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  section.card + section.card { margin-top: 14px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
   .seg button { all: unset; cursor: pointer; padding: 6px 14px; font-size: 13px; color: var(--text-2); white-space: nowrap; }
@@ -105,7 +109,7 @@ function move<T>(list: T[], i: number, by: number): void {
           A name matches when it is spelled the same, ignoring capitals and extra spaces.</p>
         <ul>
           <li><strong>List A · admission requests</strong>: clinic names as the admission requests export writes <em>Clinic Name</em>.
-            Only requests from these clinics count in the KPIs built on the admission requests (OPD and ER requests, lead times, OR reservation, conversion, surgeries done in the week),
+            Only requests from these clinics count in the KPIs built on the admission requests (OPD and ER requests, lead times, OR reservation, and the surgeries done in the week when no SSI report covers it),
             and the OPD consultations entered on a week are matched to these clinics (A1).</li>
           <li><strong>List B · Approval Desk</strong>: clinic names as the Approval Desk report writes them, e.g. "8-UROLOGY CLINIC". The number in front is ignored.
             Only approvals from these clinics count in A2 (insurance rejection rate), D2 (approval rate), D3 (pending rate) and the insurance rejection breakdowns.</li>
@@ -285,45 +289,119 @@ export class TargetsPage extends SettingsSection {
   }
 }
 
-@Component({
-  selector: 'v-settings-rules',
-  imports: [FormsModule, ...ABOUT, ...UI],
-  template: `
-    <v-page title="Rejection reason mapping" purpose="Gives each insurance rejection its category from the Approval Desk &quot;Last Remark&quot;.">
-      <ng-container actions><v-about-btn label="How the mapping is used" [(open)]="about" /><button class="btn primary" type="button" (click)="add()" [disabled]="busy()">Add rule</button></ng-container>
-      ${BAR}
-      <v-about heading="How the rejection mapping is used" [(open)]="about">
-        <h3>What it does</h3>
-        <p>Every insurance rejection (a Disapproved approval from a list B clinic) gets one category: Policy, Medical, Technical or Unclassified. The category is found in this order:</p>
-        <ol>
-          <li>The rejection reasons sheet of the Approval Desk export (AdmissionRequestNo + Category), when the file has it.</li>
-          <li>Otherwise, the first rule, top to bottom, whose phrase the Last Remark contains. Capitals, extra spaces and invisible characters are ignored.</li>
-          <li>Otherwise, <strong>Unclassified</strong>.</li>
-        </ol>
-        <p>The category feeds <strong>B4 · Insurance rejection categories</strong> and the Category column of the rejection list. The rules are the same for every hospital.</p>
-        <h3>When there are no rules, or a remark matches none</h3>
-        <ul>
-          <li>Those rejections are Unclassified. A2, the rejection rate, doesn't change: the categories only split it, and always add up to it.</li>
-          <li>When the export has no rejection reasons sheet, the data checks mark the unclassified rejections as TO DO.</li>
-        </ul>
-        <p class="faint">The Import page checks these rules against the categories chosen by hand in a WDS workbook and lists the rejections where they differ. The rules themselves are never imported.</p>
-      </v-about>
+/** A category being edited: key is stable while its name changes, so rules follow a rename. */
+interface CatRow { key: number; name: string; noShow: boolean; }
+/** A rule being edited: cat is a CatRow key, or UNCL. */
+interface RuleRow { phrase: string; cat: number | ''; }
+const UNCL = -1;
+
+/** The categories and phrase rules of one mapping (rejections or cancellations), saved together. */
+abstract class MappingSection extends SettingsSection {
+  about = signal(false);
+  cats: CatRow[] = [];
+  rules: RuleRow[] = [];
+  /** The Categories panel: closed until opened from its button in the page header. */
+  catsOpen = signal(false);
+  UNCL = UNCL; UNCLASSIFIED = UNCLASSIFIED;
+  move = move;
+  private nextKey = 1;
+  protected abstract readonly noun: string;
+  protected abstract categoriesOf(s: Settings): CategoryDto[];
+  protected abstract rulesOf(s: Settings): RuleDto[];
+  protected abstract body(cats: CatRow[], rules: RuleDto[]): Parameters<SettingsSection['put']>[0];
+
+  protected fill(s: Settings): void {
+    this.cats = this.categoriesOf(s).map(c => ({ key: this.nextKey++, name: c.name, noShow: c.noShow }));
+    const keyOf = (name: string) => name.toLowerCase() === UNCLASSIFIED.toLowerCase() ? UNCL : this.cats.find(c => c.name.toLowerCase() === name.toLowerCase())?.key ?? UNCL;
+    this.rules = this.rulesOf(s).map(r => ({ phrase: r.phrase, cat: keyOf(r.category) }));
+  }
+  rulesIn = (key: number) => this.rules.filter(r => r.cat === key).length;
+  addCategory(): void {
+    this.cats.push({ key: this.nextKey++, name: '', noShow: false });
+    const i = this.cats.length - 1;
+    setTimeout(() => document.getElementById('cat-' + i)?.focus());
+  }
+  async removeCategory(i: number): Promise<void> {
+    const c = this.cats[i], n = this.rulesIn(c.key);
+    if (c.name.trim() && !await this.ask.ask({ title: `Remove the category “${c.name}”?`,
+      message: `${n ? `Its ${n} rule(s) are set to ${UNCLASSIFIED}. ` : ''}${this.noun} that got this category become ${UNCLASSIFIED} unless another rule fits. The change takes effect when you press Save.`,
+      ok: 'Remove', danger: true })) return;
+    for (const r of this.rules) if (r.cat === c.key) r.cat = UNCL;
+    this.cats.splice(i, 1);
+  }
+  async removeRule(i: number): Promise<void> {
+    const r = this.rules[i], phrase = r.phrase.trim();
+    if (phrase && !await this.ask.ask({ title: 'Remove this rule?', message: `Text containing “${phrase}” is no longer put under ${this.catName(r.cat) || 'a category'} by this rule. The change takes effect when you press Save.`, ok: 'Remove', danger: true })) return;
+    this.rules.splice(i, 1);
+  }
+  catName = (key: number | '') => key === UNCL ? UNCLASSIFIED : this.cats.find(c => c.key === key)?.name ?? '';
+  add(): void {
+    this.rules.push({ phrase: '', cat: '' });
+    const i = this.rules.length - 1;
+    setTimeout(() => { const el = document.getElementById('rule-' + i); el?.scrollIntoView({ block: 'center' }); el?.focus(); });
+  }
+  save(): Promise<void> {
+    const cats = this.cats.map(c => ({ ...c, name: c.name.trim().replace(/\s+/g, ' ') }));
+    const fail = (m: string, cat = false) => { if (cat) this.catsOpen.set(true); this.error.set(m); return Promise.resolve(); };
+    if (!cats.length) return fail('Keep at least one category.', true);
+    if (cats.some(c => !c.name)) return fail('Give every category a name, or remove it.', true);
+    if (cats.some(c => c.name.toLowerCase() === UNCLASSIFIED.toLowerCase())) return fail(`${UNCLASSIFIED} is built in: no need to add it.`, true);
+    const dupCat = cats.find((c, i) => cats.findIndex(x => x.name.toLowerCase() === c.name.toLowerCase()) !== i);
+    if (dupCat) return fail(`The category “${dupCat.name}” is listed twice.`, true);
+    const rules = this.rules.map(r => ({ phrase: r.phrase.trim(), cat: r.cat })).filter(r => r.phrase || r.cat !== '');
+    const bad = rules.findIndex(r => !r.phrase || r.cat === '');
+    if (bad >= 0) return fail(`Rule ${bad + 1}: give it both a phrase and a category, or remove it.`);
+    const name = (k: number | '') => k === UNCL ? UNCLASSIFIED : cats.find(c => c.key === k)!.name;
+    return this.put(this.body(cats, rules.map(r => ({ phrase: r.phrase, category: name(r.cat) }))));
+  }
+}
+
+const MAPPING_REJ = `
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
-        <section class="card">
-          <p class="muted">A rule matches when the remark <strong>contains</strong> its phrase (capitals, extra spaces and invisible characters are ignored).
-            Rules are tried top to bottom: the first match wins. Remarks no rule matches are Unclassified.
-            When the Approval Desk export has its rejection reasons sheet (AdmissionRequestNo + Category), that sheet's category is used first.</p>
+        @if (catsOpen()) {
+        <section class="card" id="categories" aria-label="Categories">
+          <div class="cat-head"><h2>Categories</h2>
+            <button class="icon" type="button" (click)="catsOpen.set(false)" aria-label="Close the categories" title="Close">✕</button></div>
+          <p class="muted">The split of insurance rejections (B4), in this order on the dashboards. <strong>{{ UNCLASSIFIED }}</strong> is built in: it is what gets no category.
+            Rename a category and its rules follow it.</p>
           <table class="tg">
-            <thead><tr><th class="n">#</th><th>Last Remark contains</th><th>Category</th><th class="act">Actions</th></tr></thead>
+            <thead><tr><th class="n">#</th><th>Category</th><th>Rules</th><th class="act">Actions</th></tr></thead>
+            <tbody>
+              @for (c of cats; track c.key; let i = $index, first = $first, last = $last) {
+                <tr>
+                  <td class="n faint">{{ i + 1 }}</td>
+                  <td><input type="text" [id]="'cat-' + i" [(ngModel)]="c.name" maxlength="100" placeholder="Category name" [attr.aria-label]="'Name of category ' + (i + 1)" /></td>
+                  
+                  <td class="faint">{{ rulesIn(c.key) }}</td>
+                  <td class="act">
+                    <button class="icon" type="button" (click)="move(cats, i, -1)" [disabled]="first" [attr.aria-label]="'Move category ' + (i + 1) + ' up'" title="Move up">↑</button>
+                    <button class="icon" type="button" (click)="move(cats, i, 1)" [disabled]="last" [attr.aria-label]="'Move category ' + (i + 1) + ' down'" title="Move down">↓</button>
+                    <button class="icon" type="button" (click)="removeCategory(i)" [attr.aria-label]="'Remove category ' + (i + 1)" title="Remove">✕</button>
+                  </td>
+                </tr>
+              }
+              <tr class="faint"><td class="n"></td><td>{{ UNCLASSIFIED }} <span>(built in)</span></td><td>{{ rulesIn(UNCL) }}</td><td></td></tr>
+            </tbody>
+          </table>
+          <div class="row"><button class="btn" type="button" (click)="addCategory()">Add category</button></div>
+        </section>
+        }
+        <section class="card">
+          <h2>Rules</h2>
+          <p class="muted">A rule matches when the Last Remark <strong>contains</strong> its phrase (capitals, extra spaces and invisible characters are ignored).
+            Rules are tried top to bottom: the first match wins.</p>
+          <table class="tg">
+            <thead><tr><th class="n">#</th><th>Text contains</th><th>Category</th><th class="act">Actions</th></tr></thead>
             <tbody>
               @for (rule of rules; track $index; let i = $index, first = $first, last = $last) {
                 <tr>
                   <td class="n faint">{{ i + 1 }}</td>
-                  <td><input type="text" [(ngModel)]="rule.phrase" maxlength="200" placeholder="e.g. Need Justification" [attr.aria-label]="'Phrase of rule ' + (i + 1)" /></td>
+                  <td><input type="text" [id]="'rule-' + i" [(ngModel)]="rule.phrase" maxlength="200" placeholder="e.g. Need Justification" [attr.aria-label]="'Phrase of rule ' + (i + 1)" /></td>
                   <td>
-                    <select [(ngModel)]="rule.category" [attr.aria-label]="'Category of rule ' + (i + 1)">
+                    <select [(ngModel)]="rule.cat" [attr.aria-label]="'Category of rule ' + (i + 1)">
                       <option value="" disabled>— choose —</option>
-                      @for (c of CATEGORIES; track c) { <option [value]="c">{{ c }}</option> }
+                      @for (c of cats; track c.key) { <option [ngValue]="c.key">{{ c.name || '(no name yet)' }}</option> }
+                      <option [ngValue]="UNCL">{{ UNCLASSIFIED }}</option>
                     </select>
                   </td>
                   <td class="act">
@@ -332,38 +410,143 @@ export class TargetsPage extends SettingsSection {
                     <button class="icon" type="button" (click)="removeRule(i)" [attr.aria-label]="'Remove rule ' + (i + 1)" title="Remove">✕</button>
                   </td>
                 </tr>
-              } @empty { <tr><td colspan="4" class="faint">No rules: every rejection is Unclassified.</td></tr> }
+              } @empty { <tr><td colspan="4" class="faint">No rules.</td></tr> }
             </tbody>
           </table>
           <div class="row"><button class="btn" type="button" (click)="add()">Add rule</button>${ACTIONS}</div>
         </section>
-      </v-state>
+      </v-state>`;
+const MAPPING_CX = `
+      <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
+        @if (catsOpen()) {
+        <section class="card" id="categories" aria-label="Categories">
+          <div class="cat-head"><h2>Categories</h2>
+            <button class="icon" type="button" (click)="catsOpen.set(false)" aria-label="Close the categories" title="Close">✕</button></div>
+          <p class="muted">The split of same-day cancellations (B7), in this order on the dashboards. <strong>{{ UNCLASSIFIED }}</strong> is built in: it is what gets no category.
+            Rename a category and its rules follow it.</p>
+          <table class="tg">
+            <thead><tr><th class="n">#</th><th>Category</th><th>Patient no-show (D6)</th><th>Rules</th><th class="act">Actions</th></tr></thead>
+            <tbody>
+              @for (c of cats; track c.key; let i = $index, first = $first, last = $last) {
+                <tr>
+                  <td class="n faint">{{ i + 1 }}</td>
+                  <td><input type="text" [id]="'cat-' + i" [(ngModel)]="c.name" maxlength="100" placeholder="Category name" [attr.aria-label]="'Name of category ' + (i + 1)" /></td>
+                  <td><label class="chk"><input type="checkbox" [(ngModel)]="c.noShow" [attr.aria-label]="c.name + ' counts as a patient no-show'" /> counts as no-show</label></td>
+                  <td class="faint">{{ rulesIn(c.key) }}</td>
+                  <td class="act">
+                    <button class="icon" type="button" (click)="move(cats, i, -1)" [disabled]="first" [attr.aria-label]="'Move category ' + (i + 1) + ' up'" title="Move up">↑</button>
+                    <button class="icon" type="button" (click)="move(cats, i, 1)" [disabled]="last" [attr.aria-label]="'Move category ' + (i + 1) + ' down'" title="Move down">↓</button>
+                    <button class="icon" type="button" (click)="removeCategory(i)" [attr.aria-label]="'Remove category ' + (i + 1)" title="Remove">✕</button>
+                  </td>
+                </tr>
+              }
+              <tr class="faint"><td class="n"></td><td>{{ UNCLASSIFIED }} <span>(built in)</span></td><td></td><td>{{ rulesIn(UNCL) }}</td><td></td></tr>
+            </tbody>
+          </table>
+          <div class="row"><button class="btn" type="button" (click)="addCategory()">Add category</button></div>
+        </section>
+        }
+        <section class="card">
+          <h2>Rules</h2>
+          <p class="muted">A rule matches when the cancellation reason or the specify-reason text <strong>contains</strong> its phrase (capitals, extra spaces and invisible characters are ignored).
+            Rules are tried top to bottom: the first match wins.</p>
+          <table class="tg">
+            <thead><tr><th class="n">#</th><th>Text contains</th><th>Category</th><th class="act">Actions</th></tr></thead>
+            <tbody>
+              @for (rule of rules; track $index; let i = $index, first = $first, last = $last) {
+                <tr>
+                  <td class="n faint">{{ i + 1 }}</td>
+                  <td><input type="text" [id]="'rule-' + i" [(ngModel)]="rule.phrase" maxlength="200" placeholder="e.g. did not come" [attr.aria-label]="'Phrase of rule ' + (i + 1)" /></td>
+                  <td>
+                    <select [(ngModel)]="rule.cat" [attr.aria-label]="'Category of rule ' + (i + 1)">
+                      <option value="" disabled>— choose —</option>
+                      @for (c of cats; track c.key) { <option [ngValue]="c.key">{{ c.name || '(no name yet)' }}</option> }
+                      <option [ngValue]="UNCL">{{ UNCLASSIFIED }}</option>
+                    </select>
+                  </td>
+                  <td class="act">
+                    <button class="icon" type="button" (click)="move(rules, i, -1)" [disabled]="first" [attr.aria-label]="'Move rule ' + (i + 1) + ' up'" title="Move up">↑</button>
+                    <button class="icon" type="button" (click)="move(rules, i, 1)" [disabled]="last" [attr.aria-label]="'Move rule ' + (i + 1) + ' down'" title="Move down">↓</button>
+                    <button class="icon" type="button" (click)="removeRule(i)" [attr.aria-label]="'Remove rule ' + (i + 1)" title="Remove">✕</button>
+                  </td>
+                </tr>
+              } @empty { <tr><td colspan="4" class="faint">No rules.</td></tr> }
+            </tbody>
+          </table>
+          <div class="row"><button class="btn" type="button" (click)="add()">Add rule</button>${ACTIONS}</div>
+        </section>
+      </v-state>`;
+
+@Component({
+  selector: 'v-settings-rules',
+  imports: [FormsModule, ...ABOUT, ...UI],
+  template: `
+    <v-page title="Rejection reason mapping" purpose="The insurance rejection categories, and the rules that give each rejection its category from the Approval Desk &quot;Last Remark&quot;.">
+      <ng-container actions>
+        <v-about-btn [label]="'Categories (' + (cats.length + 1) + ')'" icon="list" panel="categories" [(open)]="catsOpen" />
+        <v-about-btn label="How the mapping is used" [(open)]="about" />
+      </ng-container>
+      ${BAR}
+      <v-about heading="How the rejection mapping is used" [(open)]="about">
+        <h3>What it does</h3>
+        <p>Every insurance rejection (a Disapproved approval from a list B clinic) gets one of the categories below, or Unclassified. The category is found in this order:</p>
+        <ol>
+          <li>The rejection reasons sheet of the Approval Desk export (AdmissionRequestNo + Category), when the file has it: the first category whose name the sheet's category contains (e.g. “Policy Issue” → Policy).</li>
+          <li>Otherwise, the first rule, top to bottom, whose phrase the Last Remark contains.</li>
+          <li>Otherwise, <strong>Unclassified</strong>.</li>
+        </ol>
+        <p>The category feeds <strong>B4 · Insurance rejection categories</strong> and the Category column of the rejection list. Categories and rules are the same for every hospital.</p>
+        <h3>Changing the categories</h3>
+        <ul>
+          <li>Add, rename and reorder them freely: rules follow a rename. Removing one sets its rules to Unclassified.</li>
+          <li>A2, the rejection rate, never changes: the categories only split it, and always add up to it.</li>
+        </ul>
+        <p class="faint">The Import page checks these rules against the categories chosen by hand in a WDS workbook. The rules themselves are never imported.</p>
+      </v-about>
+      ${MAPPING_REJ}
     </v-page>
   `,
   styles: STYLES,
 })
-export class RulesPage extends SettingsSection {
-  about = signal(false);
-  CATEGORIES = REJECTION_CATEGORIES;
-  rules: RuleDto[] = [];
-  move = move;
-  protected fill(s: Settings): void { this.rules = s.rejectionRules.map(r => ({ ...r })); }
-  /** A blank row goes without asking. */
-  async removeRule(i: number): Promise<void> {
-    const r = this.rules[i], phrase = r.phrase.trim();
-    if ((phrase || r.category) && !await this.ask.ask({ title: 'Remove this rule?', message: `Rejections containing “${phrase || '(no phrase)'}” are no longer put under ${r.category || 'a category'} by this rule. The change takes effect when you press Save.`, ok: 'Remove', danger: true })) return;
-    this.rules.splice(i, 1);
-  }
-  add(): void {
-    this.rules.push({ phrase: '', category: '' });
-    const i = this.rules.length - 1;
-    setTimeout(() => { const el = document.getElementById('rule-' + i); el?.scrollIntoView({ block: 'center' }); el?.focus(); });
-  }
-  save(): Promise<void> {
-    const rules = this.rules.map(r => ({ phrase: r.phrase.trim(), category: r.category })).filter(r => r.phrase || r.category);
-    const bad = rules.findIndex(r => !r.phrase || !r.category);
-    if (bad >= 0) { this.error.set(`Rule ${bad + 1}: give it both a phrase and a category, or remove it.`); return Promise.resolve(); }
-    return this.put({ rejectionRules: rules });
+export class RulesPage extends MappingSection {
+  protected readonly noun = 'Rejections';
+  protected categoriesOf(s: Settings): CategoryDto[] { return s.rejectionCategories.map(name => ({ name, noShow: false })); }
+  protected rulesOf(s: Settings): RuleDto[] { return s.rejectionRules; }
+  protected body(cats: CatRow[], rules: RuleDto[]) { return { rejectionCategories: cats.map(c => c.name), rejectionRules: rules }; }
+}
+
+@Component({
+  selector: 'v-settings-cancellation-rules',
+  imports: [FormsModule, ...ABOUT, ...UI],
+  template: `
+    <v-page title="Cancellation reason mapping" purpose="The same-day cancellation categories, and the rules that give a cancellation its category when the form's reason is free text.">
+      <ng-container actions>
+        <v-about-btn [label]="'Categories (' + (cats.length + 1) + ')'" icon="list" panel="categories" [(open)]="catsOpen" />
+        <v-about-btn label="How the mapping is used" [(open)]="about" />
+      </ng-container>
+      ${BAR}
+      <v-about heading="How the cancellation mapping is used" [(open)]="about">
+        <h3>What it does</h3>
+        <p>Every same-day cancellation counted in the week gets one of the categories below, or Unclassified, in this order:</p>
+        <ol>
+          <li>The cancellation reason chosen on the form, when it is one of the categories (capitals and spaces ignored).</li>
+          <li>Otherwise, the first rule, top to bottom, whose phrase the cancellation reason contains, then the first whose phrase the specify-reason text contains.</li>
+          <li>Otherwise, <strong>Unclassified</strong> (a TO DO in the data checks).</li>
+        </ol>
+        <p>The category feeds <strong>B7 · Cancellation reasons</strong> and the Category column of the cancellation list.
+          Categories marked <strong>counts as no-show</strong> make up <strong>D6 · Patient no-show rate</strong>. A6 and A7 do not change: the categories only split them.</p>
+      </v-about>
+      ${MAPPING_CX}
+    </v-page>
+  `,
+  styles: STYLES,
+})
+export class CancellationRulesPage extends MappingSection {
+  protected readonly noun = 'Cancellations';
+  protected categoriesOf(s: Settings): CategoryDto[] { return s.cancellationCategories; }
+  protected rulesOf(s: Settings): RuleDto[] { return s.cancellationRules; }
+  protected body(cats: CatRow[], rules: RuleDto[]) {
+    return { cancellationCategories: cats.map(c => ({ name: c.name, noShow: c.noShow })), cancellationRules: rules };
   }
 }
 
@@ -908,7 +1091,7 @@ export class HospitalsPage {
 
   async openClear(): Promise<void> {
     this.error.set(null); this.notice.set(null); this.counts.set(null);
-    this.clear.set({ pick: { clinics: false, targets: false, rejectionRules: false, surgeons: false }, typed: '', error: null });
+    this.clear.set({ pick: { clinics: false, targets: false, rejectionRules: false, cancellationRules: false, surgeons: false }, typed: '', error: null });
     this.clearDlg().nativeElement.showModal();
     // ngModel changes the ticks without a signal: watch the form's change events to refresh the button.
     this.clearDlg().nativeElement.onchange = () => this.ticks.update(v => v + 1);
@@ -930,6 +1113,7 @@ export class HospitalsPage {
       case 'clinics': return `· ${n.clinicsA} in list A, ${n.clinicsB} in list B`;
       case 'targets': return `· ${n.targets} KPI(s) set for the group, ${n.overrides} hospital override(s)`;
       case 'rejectionRules': return `· ${n.rejectionRules} rule(s)`;
+      case 'cancellationRules': return `· ${n.cancellationRules} rule(s)`;
       case 'surgeons': return `· ${n.surgeons} surgeon(s) across the hospitals`;
     }
   }
@@ -985,9 +1169,9 @@ export class HospitalsPage {
   }
 }
 
-type ClearKey = 'clinics' | 'targets' | 'rejectionRules' | 'surgeons';
+type ClearKey = 'clinics' | 'targets' | 'rejectionRules' | 'cancellationRules' | 'surgeons';
 interface ClearForm { pick: Record<ClearKey, boolean>; typed: string; error: string | null; }
-interface SettingsCounts { clinicsA: number; clinicsB: number; targets: number; overrides: number; rejectionRules: number; surgeons: number; }
+interface SettingsCounts { clinicsA: number; clinicsB: number; targets: number; overrides: number; rejectionRules: number; surgeons: number; cancellationRules: number; }
 
 /** The Delete settings choices: what each clears, and what the KPIs do without it. */
 const CLEAR_OPTIONS: { key: ClearKey; title: string; what: string; then: string }[] = [
@@ -998,8 +1182,11 @@ const CLEAR_OPTIONS: { key: ClearKey; title: string; what: string; then: string 
     what: "Clears the group's baseline and target of every KPI, and every hospital's own values.",
     then: 'KPIs still calculate their values but show "No target set": neither on nor off target, and no baseline line on the Trends charts. The Above-target lists fall back to 1 and 3 days.' },
   { key: 'rejectionRules', title: 'Rejection mapping',
-    what: 'Deletes every rule that gives an insurance rejection its category from the Last Remark.',
+    what: 'Deletes every rule that gives an insurance rejection its category from the Last Remark. The categories stay.',
     then: 'Rejections become Unclassified, unless the Approval Desk export has its rejection reasons sheet. A2, the rejection rate, does not change; only its breakdown (B4) does.' },
+  { key: 'cancellationRules', title: 'Cancellation mapping',
+    what: 'Deletes every rule that gives a same-day cancellation its category from free text. The categories stay.',
+    then: 'A cancellation whose reason on the form is not a category becomes Unclassified. A6 and A7 do not change; the breakdown (B7) and the no-show rate (D6) may.' },
   { key: 'surgeons', title: 'Surgeon rosters',
     what: "Deletes every hospital's surgeon roster.",
     then: 'No KPI value changes. Doctor rankings and lists show names as the HIS files spell them, and the "not on the surgeon roster" check lists every OPD doctor.' },

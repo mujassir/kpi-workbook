@@ -17,8 +17,8 @@ public static class KpiExcelExport
     private static readonly XLColor Head = XLColor.FromHtml("#E6F2F1"), Accent = XLColor.FromHtml("#0F766E"), Good = XLColor.FromHtml("#15803D"),
         Bad = XLColor.FromHtml("#B91C1C"), Faint = XLColor.FromHtml("#6B7280"), Warn = XLColor.FromHtml("#FEF3C7");
 
-    /// <summary>The week's stored rows of the three source files, in file order.</summary>
-    public sealed record Inputs(List<KpiAdmissionRow> Admissions, List<KpiApprovalRow> Approvals, List<KpiCancellationRow> Cancellations);
+    /// <summary>The week's stored rows of its source files, in file order.</summary>
+    public sealed record Inputs(List<KpiAdmissionRow> Admissions, List<KpiApprovalRow> Approvals, List<KpiCancellationRow> Cancellations, List<KpiSsiRow> Ssi);
 
     public static byte[] Build(KpiWeekResult r, KpiWeekComparison cmp, KpiTrends trends, Inputs inputs)
     {
@@ -37,6 +37,7 @@ public static class KpiExcelExport
         Raw(wb.AddWorksheet("INPUT Admission Requests"), r, $"Consolidated Admission Requests — {r.Week.AdmissionFile}", inputs.Admissions.Select(x => x.RowJson));
         Raw(wb.AddWorksheet("INPUT Approval Desk"), r, $"Approval Desk report — {r.Week.ApprovalFile}", inputs.Approvals.Select(x => x.RowJson));
         CancellationInput(wb.AddWorksheet("INPUT Cancellations"), r, inputs.Cancellations);
+        SsiInput(wb.AddWorksheet("INPUT SSI Report"), r, inputs.Ssi);
         return Save(wb);
     }
 
@@ -252,12 +253,12 @@ public static class KpiExcelExport
                 ["Hospital", r.Week.Hospital.Name],
                 ["Title", r.Week.Title], ["Reporting week", $"{Dmy(r.Week.WeekStart)} – {Dmy(r.Week.WeekEnd)}" + (r.Week.WeekStartFixed ? " (set by hand)" : " (from the request dates)")],
                 ["Previous week", cmp.Previous?.Title ?? "none"],
-                ["Cases performed", r.Booking.CasesTyped ? $"{r.Booking.CasesPerformed} (typed on the week)" : $"{r.Booking.CasesPerformed} (from the admissions file)"],
-                ["OPD consultations entered", e.OpdConsultations is { Count: > 0 } o ? $"{o.Values.Sum()} in {o.Count} clinics" : "not entered"],
-                ["Anaesthesia duration entered", e.AnaesthesiaMinutes is { } m ? $"{m:0} min average" + (e.AnaesthesiaCases is { } n ? $" over {n} cases" : "") : "not entered"],
+                ["Cases performed", $"{r.Booking.CasesPerformed} " + CasesSource(r.Booking.CasesSource)],
+                ["Anaesthesia duration entered", r.IntraOp.Source == "ssi" ? "not needed (SSI report)" : e.AnaesthesiaMinutes is { } m ? $"{m:0} min average" + (e.AnaesthesiaCases is { } n ? $" over {n} cases" : "") : "not entered"],
                 ["Consolidated Admission Requests", $"{r.Week.AdmissionFile} · {r.Week.AdmissionRows} rows"],
                 ["Approval Desk report", $"{r.Week.ApprovalFile} · {r.Week.ApprovalRows} rows"],
                 ["Same-day cancellations", $"{r.Week.CancellationFile ?? "not uploaded"} · {r.Week.CancellationRows} rows"],
+                ["SSI report", $"{r.Week.SsiFile ?? "not uploaded with this week"} · {r.Week.SsiRows} rows"],
                 ["Data checks", r.Week.Status == "READY" ? "READY — none failed" : r.Week.Status],
             ]);
     }
@@ -269,14 +270,16 @@ public static class KpiExcelExport
     private static object?[] G(KpiApprovalGroup g) => [g.Name, g.Approved, g.Partial, g.DisApproved, g.InProgress, g.Cancelled, g.Rate];
     private static readonly Col[] ReasonCols = [new("Reason", null, 34), new("Count", Int, 10), new("Share", Pct, 10, Bar: true)];
 
+    private static string CasesSource(string s) => s switch { "typed" => "(typed on the week)", "ssi" => "(SSI report)", _ => "(admissions file: no SSI report)" };
+
     private static void Opd(IXLWorksheet ws, KpiWeekResult r)
     {
         var row = Title(ws, r, "OPD — admission request to OR");
-        row = Cards(ws, row, r, "KPIs", "A1", "A2", "A3", "A4", "A5");
-        row = Table(ws, row, 1, "B1 · Surgical clinic conversion by clinic (surgeries ÷ OPD consultations)",
-            [new("Clinic", null, 34), new("Surgeries", Int, 10), new("OPD consultations", Int, 14), new("Conversion", Pct, 12, Bar: true)],
-            r.Opd.Conversion.Select(c => new object?[] { c.Clinic, c.Surgeries, c.Consultations, c.Rate }),
-            r.Entries.OpdConsultations is { Count: > 0 } ? null : "Enter the OPD consultations per clinic on the week to get A1.");
+        row = Cards(ws, row, r, "KPIs", "A2", "A3", "A4", "A5", "A9");
+        row = Table(ws, row, 1, "A9 · Elective (OPD) share of performed cases, by clinic",
+            [new("Clinic / specialty", null, 34), new("Cases", Int, 8), new("OPD", Int, 8), new("ER", Int, 8), new("Origin unknown", Int, 12), new("Elective", Pct, 12, Bar: true)],
+            r.IntraOp.Origins.Select(c => new object?[] { c.Clinic, c.Cases, c.Opd, c.Er, c.Unknown, c.Elective }),
+            "Origin from the matched admission request's Admitted From ER; cases with no match are left out of A9.");
         row = Table(ws, row, 1, "OPD requests with an OR reservation, by clinic", ClinicCols,
             r.Opd.Clinics.Select(c => new object?[] { c.Clinic, c.Requests, c.Reached, c.Rate })
                 .Append(["All OPD requests", r.Opd.Requests, r.Opd.Reserved, r.Opd.Requests > 0 ? (double)r.Opd.Reserved / r.Opd.Requests : null]));
@@ -308,26 +311,26 @@ public static class KpiExcelExport
         var row = Title(ws, r, "Booking — same-day cancellations");
         row = Cards(ws, row, r, "KPIs", "A6", "A7", "D6");
         var sum = b.Reasons.Sum(x => x.Count);
-        row = Table(ws, row, 1, "B6 · Cancellation reasons", ReasonCols,
+        row = Table(ws, row, 1, "B7 · Cancellation reasons (categories of the cancellation reason mapping)", ReasonCols,
             b.Reasons.Select(x => new object?[] { x.Reason, x.Count, x.Share }).Append(["Total", sum, sum > 0 ? 1.0 : null]));
         row = Table(ws, row, 1, "Cancellation breakdown — rescheduled vs not", [new("Component", null, 34), new("Rate", "0.00%", 10, Bar: true)],
             [["Cancellation rate", b.Rate], ["Not rescheduled", b.RateNotRescheduled], ["Rescheduled", b.RateRescheduled]]);
         Table(ws, row, 1, "Counts", [new("Item", null, 34), new("Value", Int, 12)],
-            [["Same-day cancellations", b.Cancellations], [b.CasesTyped ? "Cases performed (typed)" : "Cases performed (admissions file)", b.CasesPerformed],
+            [["Same-day cancellations", b.Cancellations], ["Cases performed " + CasesSource(b.CasesSource), b.CasesPerformed],
              ["Rescheduled = Yes", b.Rescheduled], ["Patient no-show", b.NoShows]]);
     }
 
     private static void IntraOp(IXLWorksheet ws, KpiWeekResult r)
     {
         var io = r.IntraOp;
-        var row = Title(ws, r, "Intra-op — theatre time and on-time starts");
+        var row = Title(ws, r, "Intra-op — theatre time and on-time starts" + (io.Source == "ssi" ? " (SSI report)" : io.Source == "admissions" ? " (admissions file: no SSI report)" : ""));
         row = Cards(ws, row, r, "KPIs", r.Kpis.Where(k => k.Group == "C").Select(k => k.Code).ToArray());
         row = Table(ws, row, 1, "By OR room",
             [new("Room", null, 20), new("Cases", Int, 8), new("Room minutes", Int, 12), new("Utilisation", Pct, 12, Bar: true), new("First cases", Int, 10),
              new("First on time", Int, 12), new("Mean turnover (min)", "0", 14)],
             io.Rooms.Select(x => new object?[] { x.Room, x.Cases, x.RoomMinutes, x.Utilisation, x.FirstCases, x.FirstOnTime, x.MeanTurnover }),
             io.SessionsSet ? $"Staffed minutes this week: {io.StaffedMinutes:#,##0}." : "Set the OR rooms and session times of the hospital (Settings → Hospitals) to get utilisation.");
-        row = Table(ws, row, 1, "By clinic",
+        row = Table(ws, row, 1, io.Source == "ssi" ? "By specialty" : "By clinic",
             [new("Clinic", null, 34), new("Cases", Int, 8), new("Mean room time (min)", "0", 14), new("Mean operation (min)", "0", 14)],
             io.Clinics.Select(x => new object?[] { x.Clinic, x.Cases, x.MeanRoomMinutes, x.MeanOperationMinutes }));
         Table(ws, row, 1, "Booked duration", [new("Item", null, 44), new("Value", Pct, 12)],
@@ -361,8 +364,8 @@ public static class KpiExcelExport
         var row = Title(ws, r, "Same-day cancellations — rows of the cancellations file (only rows dated inside the week are counted)");
         Table(ws, row, 1, null,
             [new("Row", Int, 6), new("Date", null, 12), new("Patient ID", null, 13), new("Patient name", null, 30), new("Surgeon", null, 28), new("Procedure", null, 34),
-             new("Reason", null, 22), new("Specify reason", null, 34), new("Rescheduled", null, 12), new("Counted", null, 10), new("Problem", null, 30)],
-            r.Booking.Cases.Select(c => new object?[] { c.RowNo, Date(c.Date) is { } d ? d : c.Date, c.PatientId, c.PatientName, c.Surgeon, c.Procedure, c.Reason, c.SpecifyReason, c.Rescheduled, c.Counted, c.Problem }));
+             new("Reason", null, 22), new("Specify reason", null, 34), new("Category", null, 22), new("Rescheduled", null, 12), new("Counted", null, 10), new("Problem", null, 30)],
+            r.Booking.Cases.Select(c => new object?[] { c.RowNo, Date(c.Date) is { } d ? d : c.Date, c.PatientId, c.PatientName, c.Surgeon, c.Procedure, c.Reason, c.SpecifyReason, c.Category, c.Rescheduled, c.Counted, c.Problem }));
     }
 
     private static void Above(IXLWorksheet ws, KpiWeekResult r)
@@ -421,6 +424,17 @@ public static class KpiExcelExport
             [new("DATE", null, 12), new("PATIENT NAME", null, 30), new("PATIENT ID#", null, 13), new("SURGEON", null, 28), new("PROCEDURE", null, 34),
              new("(not used)", null, 10), new("(Specify Reason)", null, 34), new("Cancellation reason", null, 24), new("Rescheduled (Yes / No)", null, 12)],
             rows.Select(c => new object?[] { c.CancelledOn is { } d ? d : c.DateText, c.PatientName, c.PatientId, c.Surgeon, c.ProcedureName, null, c.SpecifyReason, c.Reason, c.Rescheduled }));
+    }
+
+    private static void SsiInput(IXLWorksheet ws, KpiWeekResult r, List<KpiSsiRow> rows)
+    {
+        var row = Title(ws, r, $"SSI report — {r.Week.SsiFile ?? "not uploaded with this week (a report uploaded with another week may cover it)"}");
+        Table(ws, row, 1, null,
+            [new("Record", null, 10), new("Surgery date", null, 12), new("Patient ID", null, 12), new("AdmissionNo", null, 12), new("OTReservationID", null, 14), new("OR room", null, 8),
+             new("Procedure", null, 34), new("Specialty", null, 22), new("Status", null, 8), new("Surgeon", null, 26), new("Room in", null, 8), new("Op start", null, 8),
+             new("Op end", null, 8), new("Room out", null, 8), new("Anaes start", null, 9), new("Anaes end", null, 9)],
+            rows.Select(s => new object?[] { s.SsiId, s.SurgeryDate, s.PatientId, s.AdmissionNo, s.OtReservationId, s.OrRoom, s.ProcedureName, s.Specialty, s.Status, s.Surgeon,
+                s.RoomIn, s.OperationStart, s.OperationEnd, s.RoomOut, s.AnaesthesiaStart, s.AnaesthesiaEnd }));
     }
 
     private static void Checks(IXLWorksheet ws, KpiWeekResult r)

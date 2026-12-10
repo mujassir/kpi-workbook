@@ -32,7 +32,7 @@ export const dirArrow = (d: string | null | undefined, change: number | null | u
 export const betterText = (b: string): string => b === 'higher' ? 'Higher is better' : b === 'lower' ? 'Lower is better' : 'No direction';
 export const dmy = (iso: string | null | undefined): string => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—';
 export const weekLabel = (w: { weekStart: string; weekEnd: string }): string => `${dmy(w.weekStart)} – ${dmy(w.weekEnd)}`;
-export const chipKind = (s: string): string => s === 'OK' || s === 'READY' ? 'good' : s === 'CHECK' ? 'bad' : s === 'INFO' ? 'info' : 'warn';
+export const chipKind = (s: string): string => s === 'OK' || s === 'READY' ? 'good' : s === 'CHECK' ? 'bad' : s === 'INFO' || s === 'IMPORTED' ? 'info' : 'warn';
 
 // ── Sparkline: the last weeks of a KPI, ending in an arrow that points the way the latest week moved ──
 

@@ -10,6 +10,7 @@ namespace KpiWorkbook.Api.Data;
 /// <item>Hospitals: the three hospitals of the group; the weeks and the surgeon roster made before them belong to Al Suwaidi.</item>
 /// <item>Clinic lists A (admissions) and B (Approval Desk): the one earlier list becomes both.</item>
 /// <item>KPI codes K1–K8 become A1–A8 (ORT001 specification); rejection categories follow the specification's split.</item>
+/// <item>Spec v1.1: the SSI report rows, imported weeks, editable categories and the cancellation reason mapping; A1 is gone.</item>
 /// </list>
 /// </summary>
 public static class SchemaUpgrade
@@ -28,6 +29,30 @@ public static class SchemaUpgrade
         await AddColumn(db, "KpiWeeks", "EntriesJson", "TEXT NULL", ct);
         await AddColumn(db, "KpiWeeks", "CalcVersion", "INTEGER NOT NULL DEFAULT 0", ct);
         await AddColumn(db, "KpiApprovalRows", "ReasonCategory", "TEXT NULL", ct);
+        // Spec v1.1: the SSI report (4th file), weeks imported from a compiled workbook, the cancellation date note,
+        // editable categories and the cancellation reason mapping.
+        await AddColumn(db, "KpiWeeks", "SsiFile", "TEXT NULL", ct);
+        await AddColumn(db, "KpiWeeks", "SsiRows", "INTEGER NOT NULL DEFAULT 0", ct);
+        await AddColumn(db, "KpiWeeks", "Imported", "INTEGER NOT NULL DEFAULT 0", ct);
+        await AddColumn(db, "KpiWeeks", "ImportedValuesJson", "TEXT NULL", ct);
+        await AddColumn(db, "KpiWeeks", "ImportedFrom", "TEXT NULL", ct);
+        await AddColumn(db, "KpiCancellationRows", "DateNote", "TEXT NULL", ct);
+        await Exec(db, """
+            CREATE TABLE IF NOT EXISTS "KpiSsiRows" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiSsiRows" PRIMARY KEY, "WeekId" TEXT NOT NULL, "RowNo" INTEGER NOT NULL, "SsiId" TEXT NULL,
+                "SurgeryDate" TEXT NULL, "PatientId" TEXT NULL, "AdmissionNo" TEXT NULL, "OtReservationId" TEXT NULL, "OrRoom" TEXT NULL,
+                "ProcedureCode" TEXT NULL, "ProcedureName" TEXT NULL, "Specialty" TEXT NULL, "Status" TEXT NULL, "Surgeon" TEXT NULL,
+                "Anaesthetist" TEXT NULL, "RoomIn" TEXT NULL, "RoomOut" TEXT NULL, "AnaesthesiaStart" TEXT NULL, "AnaesthesiaEnd" TEXT NULL,
+                "OperationStart" TEXT NULL, "OperationEnd" TEXT NULL, "RowJson" TEXT NULL,
+                CONSTRAINT "FK_KpiSsiRows_KpiWeeks_WeekId" FOREIGN KEY ("WeekId") REFERENCES "KpiWeeks" ("Id") ON DELETE CASCADE);
+            CREATE INDEX IF NOT EXISTS "IX_KpiSsiRows_WeekId" ON "KpiSsiRows" ("WeekId");
+            CREATE TABLE IF NOT EXISTS "KpiCategories" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiCategories" PRIMARY KEY, "Kind" TEXT NOT NULL, "Name" TEXT NOT NULL, "NoShow" INTEGER NOT NULL, "SortOrder" INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS "IX_KpiCategories_Kind_SortOrder" ON "KpiCategories" ("Kind", "SortOrder");
+            CREATE TABLE IF NOT EXISTS "KpiCancellationRules" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiCancellationRules" PRIMARY KEY, "Phrase" TEXT NOT NULL, "Category" TEXT NOT NULL, "SortOrder" INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS "IX_KpiCancellationRules_SortOrder" ON "KpiCancellationRules" ("SortOrder");
+            """, ct);
         var newLists = await AddColumn(db, "KpiClinics", "List", "TEXT NOT NULL DEFAULT 'A'", ct);
         await AddColumn(db, "KpiSurgeons", "HospitalId", "TEXT NULL", ct);
         await AddColumn(db, "KpiTargets", "HospitalId", "TEXT NULL", ct);
@@ -67,6 +92,7 @@ public static class SchemaUpgrade
             UPDATE "KpiRejectionRules" SET "Category" = 'Medical' WHERE "Category" = 'Need Medical Justification';
             UPDATE "KpiRejectionRules" SET "Category" = 'Technical' WHERE "Category" = 'Wrong Code';
             UPDATE "KpiRejectionRules" SET "Category" = 'Unclassified' WHERE "Category" = 'Others';
+            DELETE FROM "KpiTargets" WHERE "Code" = 'A1';
             """, ct);
         db.ChangeTracker.Clear();
     }

@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KpiWorkbook.Api.Data;
 
-/// <summary>The app's single SQLite database (data/kpi.db): hospitals, weeks, their file rows, the settings and the two users.</summary>
+/// <summary>The app's single SQLite database (data/kpi.db): hospitals, weeks, their file rows, the settings and the users.</summary>
 public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbContext(options)
 {
     public DbSet<Hospital> Hospitals => Set<Hospital>();
@@ -10,7 +10,10 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
     public DbSet<KpiAdmissionRow> KpiAdmissionRows => Set<KpiAdmissionRow>();
     public DbSet<KpiApprovalRow> KpiApprovalRows => Set<KpiApprovalRow>();
     public DbSet<KpiCancellationRow> KpiCancellationRows => Set<KpiCancellationRow>();
+    public DbSet<KpiSsiRow> KpiSsiRows => Set<KpiSsiRow>();
     public DbSet<KpiRejectionRule> KpiRejectionRules => Set<KpiRejectionRule>();
+    public DbSet<KpiCancellationRule> KpiCancellationRules => Set<KpiCancellationRule>();
+    public DbSet<KpiCategory> KpiCategories => Set<KpiCategory>();
     public DbSet<KpiClinic> KpiClinics => Set<KpiClinic>();
     public DbSet<KpiSurgeon> KpiSurgeons => Set<KpiSurgeon>();
     public DbSet<KpiTarget> KpiTargets => Set<KpiTarget>();
@@ -23,6 +26,10 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
         b.Entity<KpiAdmissionRow>().HasIndex(r => r.WeekId);
         b.Entity<KpiApprovalRow>().HasIndex(r => r.WeekId);
         b.Entity<KpiCancellationRow>().HasIndex(r => r.WeekId);
+        b.Entity<KpiSsiRow>().HasIndex(r => r.WeekId);
+        b.Entity<KpiSsiRow>().HasOne<KpiWeek>().WithMany().HasForeignKey(r => r.WeekId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<KpiCancellationRule>().HasIndex(r => r.SortOrder);
+        b.Entity<KpiCategory>().HasIndex(c => new { c.Kind, c.SortOrder });
         b.Entity<KpiAdmissionRow>().HasOne<KpiWeek>().WithMany().HasForeignKey(r => r.WeekId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<KpiApprovalRow>().HasOne<KpiWeek>().WithMany().HasForeignKey(r => r.WeekId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<KpiCancellationRow>().HasOne<KpiWeek>().WithMany().HasForeignKey(r => r.WeekId).OnDelete(DeleteBehavior.Cascade);

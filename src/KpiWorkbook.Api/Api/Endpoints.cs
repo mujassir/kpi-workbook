@@ -13,9 +13,10 @@ public static class Endpoints
     public sealed record SetupBody(Dictionary<string, string> Passwords);
     public sealed record WeekUpdate(string? Title, int? ElectiveCasesPerformed, bool ElectiveSet, string? WeekStart, bool WeekAutomatic, KpiWeekEntries? Entries);
     public sealed record SettingsUpdate(string? Hospital, List<string>? ClinicsA, List<string>? ClinicsB, List<string>? Clinics,
-        List<KpiTargetDto>? Targets, List<KpiSurgeonDto>? Surgeons, List<KpiRuleDto>? RejectionRules);
+        List<KpiTargetDto>? Targets, List<KpiSurgeonDto>? Surgeons, List<KpiRuleDto>? RejectionRules,
+        List<string>? RejectionCategories = null, List<KpiCategoryDto>? CancellationCategories = null, List<KpiRuleDto>? CancellationRules = null);
     /// <summary>Which settings to delete (Hospitals page): each true one is cleared for the whole group.</summary>
-    public sealed record SettingsClear(bool Clinics, bool Targets, bool RejectionRules, bool Surgeons);
+    public sealed record SettingsClear(bool Clinics, bool Targets, bool RejectionRules, bool Surgeons, bool CancellationRules = false);
     public sealed record HospitalUpdate(string? Name, List<string>? OrRooms, string? SessionStart, string? SessionEnd, List<int>? WorkingDays);
     /// <summary>The signed-in user. Hospital: their hospital's slug; null = the group.</summary>
     public sealed record Me(string UserName, string DisplayName, string Role, string? Hospital);
@@ -105,7 +106,8 @@ public static class Endpoints
             try
             {
                 foreach (var kind in KpiService.Kinds)
-                    if (form.Files.GetFile(kind) is { Length: > 0 } f) files.Add(new KpiUpload(kind, f.FileName, f.OpenReadStream()));
+                    if (form.Files.GetFile(kind) is { Length: > 0 } f)
+                        files.Add(new KpiUpload(kind, f.FileName, f.OpenReadStream(), kind == KpiService.Cancellations ? form["cancellationDateFormat"].ToString() : null));
                 int? elective = string.IsNullOrWhiteSpace(form["electiveCasesPerformed"]) ? null
                     : int.TryParse(form["electiveCasesPerformed"], out var n) ? n : throw AppError.Invalid("Elective cases performed must be a whole number.");
                 var hospital = Access.Of(user).AddWeek(form["hospital"].ToString());
@@ -122,7 +124,7 @@ public static class Endpoints
             try
             {
                 foreach (var f in form.Files.Where(f => f.Length > 0)) files.Add((f.FileName, f.OpenReadStream()));
-                return Results.Json(await s.InspectAsync(hospital, files, ct), KpiService.Json);
+                return Results.Json(await s.InspectAsync(hospital, files, form["cancellationDateFormat"].ToString(), ParseDate(form["weekStart"]), ct), KpiService.Json);
             }
             finally { foreach (var (_, st) in files) await st.DisposeAsync(); }
         });
@@ -148,7 +150,29 @@ public static class Endpoints
             var file = form.Files.GetFile("file");
             if (file is null || file.Length == 0) throw AppError.Invalid("Choose a file to upload.");
             await using var stream = file.OpenReadStream();
-            return await s.ReplaceFileAsync(user.Identity!.Name!, id, new KpiUpload(kind, file.FileName, stream), ct);
+            return await s.ReplaceFileAsync(user.Identity!.Name!, id, new KpiUpload(kind, file.FileName, stream, form["dateFormat"].ToString()), ct);
+        });
+        // Past weeks from a compiled WDS workbook: the KPI values of its week columns, as weeks with no files.
+        kpi.MapPost("/weeks/import/preview", async (HttpRequest req, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
+        {
+            var form = await ReadFormAsync(req, ct);
+            var hospital = Access.Of(user).AddWeek(form["hospital"].ToString());
+            var file = form.Files.GetFile("file");
+            if (file is null || file.Length == 0) throw AppError.Invalid("Choose the compiled WDS workbook.");
+            await using var stream = file.OpenReadStream();
+            return Results.Json(await s.PreviewPastWeeksAsync(hospital, file.FileName, stream, ct), KpiService.Json);
+        });
+        kpi.MapPost("/weeks/import", async (HttpRequest req, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
+        {
+            var form = await ReadFormAsync(req, ct);
+            var hospital = Access.Of(user).AddWeek(form["hospital"].ToString());
+            var file = form.Files.GetFile("file");
+            if (file is null || file.Length == 0) throw AppError.Invalid("Choose the compiled WDS workbook.");
+            List<PastWeekChoice> choices;
+            try { choices = System.Text.Json.JsonSerializer.Deserialize<List<PastWeekChoice>>(form["weeks"].ToString(), KpiService.Json) ?? []; }
+            catch (System.Text.Json.JsonException) { throw AppError.Invalid("The chosen weeks could not be read."); }
+            await using var stream = file.OpenReadStream();
+            return Results.Json(await s.ImportPastWeeksAsync(user.Identity!.Name!, hospital, file.FileName, stream, choices, ct), KpiService.Json);
         });
         kpi.MapGet("/weeks/{id:guid}/files/{kind}", async (Guid id, string kind, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
         {
@@ -191,16 +215,18 @@ public static class Endpoints
         {
             var a = Access.Of(user);
             a.CheckHospitalSettings(body.Hospital);
-            if (!a.IsGroupAdmin && (body.ClinicsA ?? body.ClinicsB ?? body.Clinics ?? (object?)body.RejectionRules) is not null)
-                throw AppError.Forbidden("Only a group admin can change the clinic lists and the rejection mapping.");
-            return s.SaveSettingsAsync(body.Hospital, body.ClinicsA, body.ClinicsB, body.Clinics, body.Targets, body.Surgeons, body.RejectionRules, ct);
+            if (!a.IsGroupAdmin && (body.ClinicsA ?? body.ClinicsB ?? body.Clinics ?? body.RejectionCategories ?? (object?)body.RejectionRules
+                                    ?? (object?)body.CancellationCategories ?? body.CancellationRules) is not null)
+                throw AppError.Forbidden("Only a group admin can change the clinic lists and the reason mappings.");
+            return s.SaveSettingsAsync(body.Hospital, body.ClinicsA, body.ClinicsB, body.Clinics, body.Targets, body.Surgeons, body.RejectionRules, ct,
+                body.RejectionCategories, body.CancellationCategories, body.CancellationRules);
         });
         // Delete settings: the group admin only, as the clinic lists and the mapping are shared by every hospital. The hospitals stay.
         kpi.MapGet("/settings/counts", (KpiService s, CancellationToken ct) => s.SettingsCountsAsync(ct)).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapPost("/settings/clear", (SettingsClear body, KpiService s, CancellationToken ct) =>
         {
-            if (!(body.Clinics || body.Targets || body.RejectionRules || body.Surgeons)) throw AppError.Invalid("Choose the settings to delete.");
-            return s.ClearSettingsAsync(body.Clinics, body.Targets, body.RejectionRules, body.Surgeons, ct);
+            if (!(body.Clinics || body.Targets || body.RejectionRules || body.Surgeons || body.CancellationRules)) throw AppError.Invalid("Choose the settings to delete.");
+            return s.ClearSettingsAsync(body.Clinics, body.Targets, body.RejectionRules, body.Surgeons, body.CancellationRules, ct);
         }).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapPost("/settings/import/preview", async (HttpRequest req, KpiService s, CancellationToken ct) =>
         {

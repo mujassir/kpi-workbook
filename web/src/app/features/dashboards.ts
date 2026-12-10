@@ -6,8 +6,8 @@ import { Auth } from '../core/auth';
 import { formatDec } from '../core/decimal';
 import { HospitalStore } from '../core/hospital';
 import {
-  ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicConversion, ClinicRequests, DoctorCount, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
-  KpiCompare, KpiValue, KpiWeekResult, LeadCase, ReasonCount, Room, StatusCount, Trends, TrendSeries,
+  ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicRequests, DoctorCount, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
+  KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Room, StatusCount, Trends, TrendSeries,
 } from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
@@ -20,13 +20,13 @@ export type View = 'overview' | 'opd' | 'er' | 'booking' | 'intraop' | 'supporti
 
 const TITLES: Record<View, { title: string; purpose: string }> = {
   overview: { title: 'Overview', purpose: 'The headline KPIs and every KPI against the previous week.' },
-  opd: { title: 'OPD admission request to OR', purpose: 'Clinic conversion, lead times, insurance rejection and the doctors.' },
+  opd: { title: 'OPD admission request to OR', purpose: 'Lead times, OR reservation, the elective share of cases, insurance rejection and the doctors.' },
   er: { title: 'ER admission request to surgery', purpose: 'ER requests that reached surgery within 14 days, by clinic.' },
   booking: { title: 'Booking', purpose: 'Same-day cancellations, rescheduling and no-shows.' },
-  intraop: { title: 'Intra-op', purpose: 'Theatre time, on-time starts, turnover and OR utilisation.' },
+  intraop: { title: 'Intra-op', purpose: 'Surgical volume, theatre time, on-time starts, turnover, out-of-hours cases and OR utilisation, from the SSI report.' },
   supporting: { title: 'Supporting KPIs', purpose: 'Volumes, insurance approval and pending cases, and the data quality of the week.' },
   cancellations: { title: 'Same-day cancellations', purpose: 'The rows of the cancellations file. Only rows dated inside the week are counted.' },
-  rejections: { title: 'Insurance rejections', purpose: 'DisApproved approvals in scope, with their category: Policy, Medical, Technical or Unclassified.' },
+  rejections: { title: 'Insurance rejections', purpose: 'DisApproved approvals in scope, with their category from the rejection reason mapping.' },
   above: { title: 'Above-target cases', purpose: 'OPD cases whose lead time is above the target, worst first. Patient IDs are masked.' },
   checks: { title: 'Data checks', purpose: 'READY when nothing reads CHECK.' },
 };
@@ -62,10 +62,14 @@ function readTiles(): 'tiles' | 'range' {
         @if (store.weeks.value()?.length === 0) {
           <section class="card empty">
             <h2>No week yet for {{ hospitals.current()?.name }}</h2>
-            <p class="muted">Upload the three files of a week to see this hospital's dashboards.</p>
+            <p class="muted">Upload the files of a week to see this hospital's dashboards.</p>
             <a class="btn primary" routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add week</a>
           </section>
         } @else if (store.result.value(); as r) {
+          @if (r.week.imported) {
+            <p class="notice" role="status">{{ r.week.title }} was imported from {{ r.week.importedFrom }}: only its KPI values, no breakdowns or lists.
+              <a [routerLink]="['/weeks', r.week.id]">Week details</a></p>
+          }
           @switch (view()) {
             @case ('overview') {
               <h2 class="sec">Headline KPIs</h2>
@@ -103,18 +107,14 @@ function readTiles(): 'tiles' | 'range' {
             }
             @case ('opd') {
               <div class="grid kpis">
-                @for (code of ['A1', 'A2', 'A3', 'A4', 'A5']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
+                @for (code of ['A2', 'A3', 'A4', 'A5', 'A9']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
-                  <h2>B1 · Surgical clinic conversion by clinic</h2>
-                  @if (hasOpdEntries(r)) {
-                    <p class="muted">Surgeries this week for OPD patients ÷ OPD consultations entered on the week.</p>
-                    <v-hbars [rows]="conversionBars(r)" [series]="rateSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
-                  } @else {
-                    <p class="muted">The OPD consultations per clinic are not in the three files. Enter them on the <a [routerLink]="['/weeks', r.week.id]">week's details</a> to get A1.</p>
-                  }
-                  <v-table [rows]="r.opd.conversion" [columns]="conversionCols" caption="Conversion by clinic" />
+                  <h2>A9 · Elective (OPD) share of performed cases</h2>
+                  <p class="muted">Cases performed this week ({{ r.intraOp.source === 'ssi' ? 'SSI report' : 'admissions file' }}) by {{ r.intraOp.source === 'ssi' ? 'specialty' : 'clinic' }}.
+                    Origin from the matched admission request's Admitted From ER; {{ r.intraOp.originUnknown }} of {{ r.intraOp.cases }} case(s) have no match and are left out.</p>
+                  <v-table [rows]="r.intraOp.origins" [columns]="originCols" caption="Elective share by clinic" />
                 </section>
                 <section class="card">
                   <h2>B4 · Insurance rejection categories</h2>
@@ -160,8 +160,10 @@ function readTiles(): 'tiles' | 'range' {
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
-                  <h2>B6 · Cancellation reasons</h2>
+                  <h2>B7 · Cancellation reasons</h2>
                   <v-table [rows]="r.booking.reasons" [columns]="reasonCols" caption="Cancellation reasons" [total]="{ reason: 'Total', count: sum(r.booking.reasons), share: sum(r.booking.reasons) ? 1 : null }" />
+                  <p class="faint">Categories from the @if (auth.isGroupAdmin()) { <a routerLink="/settings/cancellation-rules">cancellation reason mapping</a> } @else { cancellation reason mapping } in Settings.
+                    <a routerLink="/dashboards/cancellations" [queryParams]="{ week: r.week.id }">See every cancellation</a></p>
                 </section>
                 <section class="card">
                   <h2>Cancellation breakdown — rescheduled vs not</h2>
@@ -171,7 +173,7 @@ function readTiles(): 'tiles' | 'range' {
                   } @else { <p class="faint">No cases performed or cancellations this week.</p> }
                   <dl class="kv" style="margin-top:10px">
                     <dt>Same-day cancellations</dt><dd>{{ r.booking.cancellations }}</dd>
-                    <dt>Cases performed</dt><dd>{{ r.booking.casesPerformed }} {{ r.booking.casesTyped ? '(typed on the week)' : '(from the admissions file)' }}</dd>
+                    <dt>Cases performed</dt><dd>{{ r.booking.casesPerformed }} {{ casesFrom(r.booking.casesSource) }}</dd>
                     <dt>Rescheduled = Yes</dt><dd>{{ r.booking.rescheduled }}</dd>
                     <dt>Patient no-show</dt><dd>{{ r.booking.noShows }}</dd>
                   </dl>
@@ -179,8 +181,12 @@ function readTiles(): 'tiles' | 'range' {
               </div>
             }
             @case ('intraop') {
+              @if (r.intraOp.source === 'admissions') {
+                <p class="notice">No SSI report covers this week: the cases come from the admissions files.
+                  @if (auth.canAddWeek()) { Upload the SSI report on a <a [routerLink]="['/weeks', r.week.id]">week's details</a> (any week: its cases are matched by surgery date). }</p>
+              }
               @if (!r.intraOp.sessionsSet) {
-                <p class="notice">OR utilisation (C13) needs the hospital's OR rooms and session hours.
+                <p class="notice">Out-of-hours cases (C12) and OR utilisation (C13) need the hospital's OR rooms and session hours.
                   @if (auth.isAdmin()) { <a routerLink="/settings/hospitals">Set them in Settings → Hospitals</a>. } @else { Ask an administrator to set them. }</p>
               }
               <div class="grid kpis">
@@ -196,8 +202,9 @@ function readTiles(): 'tiles' | 'range' {
                     @if (r.intraOp.staffedMinutes) { Staffed this week: {{ r.intraOp.staffedMinutes.toLocaleString() }} min. }</p>
                 </section>
                 <section class="card">
-                  <h2>By clinic</h2>
+                  <h2>{{ r.intraOp.source === 'ssi' ? 'By specialty' : 'By clinic' }}</h2>
                   <v-table [rows]="r.intraOp.clinics" [columns]="clinicCaseCols" caption="Cases by clinic" />
+                  @if (r.intraOp.source === 'ssi') { <p class="faint">{{ r.intraOp.matched }} of {{ r.intraOp.cases }} cases matched to an admission request (their reserved start and duration feed C7–C11).</p> }
                   <dl class="kv" style="margin-top:10px">
                     <dt>Over the booked duration by &gt; 15%</dt><dd>{{ kt(r.intraOp.overrun, '%') }}</dd>
                     <dt>Under the booked duration by &gt; 15%</dt><dd>{{ kt(r.intraOp.earlyFinish, '%') }}</dd>
@@ -335,8 +342,10 @@ export class Dashboard {
     { key: 'share', label: 'Share', type: 'pct', value: r => r.share === null ? null : r.share * 100 }];
   doctorCols: Col<DoctorCount>[] = [{ key: 'rank', label: 'Rank', type: 'num', dp: 0 }, { key: 'doctor', label: 'Doctor', sub: r => r.clinic },
     { key: 'requests', label: 'OPD admission requests', type: 'num', dp: 0 }];
-  conversionCols: Col<ClinicConversion>[] = [{ key: 'clinic', label: 'Clinic' }, { key: 'surgeries', label: 'Surgeries', type: 'num', dp: 0 },
-    { key: 'consultations', label: 'OPD consultations', type: 'num', dp: 0 }, { key: 'rate', label: 'Conversion', type: 'pct', value: pctCol }];
+  originCols: Col<OriginCount>[] = [{ key: 'clinic', label: 'Clinic / specialty' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
+    { key: 'opd', label: 'OPD', type: 'num', dp: 0 }, { key: 'er', label: 'ER', type: 'num', dp: 0 }, { key: 'unknown', label: 'Unknown', type: 'num', dp: 0 },
+    { key: 'elective', label: 'Elective', type: 'pct', value: r => r.elective === null ? null : r.elective * 100 }];
+  casesFrom = (s: string) => s === 'typed' ? '(typed on the week)' : s === 'ssi' ? '(SSI report)' : '(admissions file: no SSI report)';
   requestCols = (reached: string): Col<ClinicRequests>[] => [{ key: 'clinic', label: 'Clinic' }, { key: 'requests', label: 'Requests', type: 'num', dp: 0 },
     { key: 'reached', label: reached, type: 'num', dp: 0 }, { key: 'rate', label: 'Rate', type: 'pct', value: pctCol }];
   roomCols: Col<Room>[] = [{ key: 'room', label: 'Room' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
@@ -349,7 +358,8 @@ export class Dashboard {
     { key: 'requestNo', label: 'Request no' }, { key: 'days', label: 'Days', type: 'num', dp: 2 }];
   caseCols: Col<CancellationCase>[] = [{ key: 'date', label: 'Date', value: r => r.date ? (r.date.length === 10 ? dmy(r.date) : r.date) : '—' },
     { key: 'patientId', label: 'Patient ID', sub: r => r.patientName }, { key: 'surgeon', label: 'Surgeon' }, { key: 'procedure', label: 'Procedure' },
-    { key: 'reason', label: 'Reason', sub: r => r.specifyReason }, { key: 'rescheduled', label: 'Rescheduled' },
+    { key: 'reason', label: 'Reason', sub: r => r.specifyReason }, { key: 'category', label: 'Category', value: r => r.category ?? '—', sub: r => r.rule && r.rule !== 'form' ? 'rule: ' + r.rule : null },
+    { key: 'rescheduled', label: 'Rescheduled' },
     { key: 'problem', label: 'Counted', type: 'chip', value: r => r.counted ? (r.problem ?? 'Yes') : (r.problem ?? 'No'), chip: r => r.problem ? (r.counted ? 'warn' : 'bad') : 'good' }];
   checkCols: Col<Check>[] = [{ key: 'check', label: 'Check', sub: r => r.hint || null }, { key: 'result', label: 'Result' },
     { key: 'status', label: 'Status', type: 'chip', chip: r => chipKind(r.status) }];
@@ -358,10 +368,6 @@ export class Dashboard {
   group(r: KpiWeekResult, g: string): KpiValue[] { return r.kpis.filter(x => x.group === g); }
   sum(rows: { count: number }[]): number { return rows.reduce((a, x) => a + x.count, 0); }
   categorised(r: KpiWeekResult): number { return r.insurance.rejectionList.filter(x => x.category !== 'Unclassified').length; }
-  hasOpdEntries(r: KpiWeekResult): boolean { return Object.keys(r.entries.opdConsultations ?? {}).length > 0; }
-  conversionBars(r: KpiWeekResult): BarRow[] {
-    return r.opd.conversion.filter(c => c.rate !== null).map(c => ({ key: c.clinic, label: c.clinic, values: [(c.rate ?? 0) * 100], note: `${c.surgeries} of ${c.consultations}` }));
-  }
   groupBars(g: ApprovalGroup[]): BarRow[] {
     return g.map(x => ({ key: x.name, label: x.name, values: [(x.rate ?? 0) * 100], note: `${x.disApproved} DisApproved` }));
   }

@@ -58,11 +58,6 @@
  ],
  "targets": [
   {
-   "code": "A1",
-   "baseline": 0.5987659267569517,
-   "target": 0.8
-  },
-  {
    "code": "A2",
    "baseline": 0.18544764946601458,
    "target": 0.05

@@ -7,7 +7,7 @@ import { Icon } from './icon';
   imports: [Icon],
   template: `
     <button class="btn about-btn" type="button" (click)="open.set(!open())" [class.on]="open()" [attr.aria-expanded]="open()" [attr.aria-controls]="panel()">
-      <v-icon name="info" [size]="16" /> {{ label() }}
+      <v-icon [name]="icon()" [size]="16" /> {{ label() }}
     </button>`,
   styles: `
     :host { display: inline-flex; }
@@ -16,6 +16,7 @@ import { Icon } from './icon';
 })
 export class AboutButton {
   label = input.required<string>();
+  icon = input('info');
   /** The id of the panel it opens. */
   panel = input('about');
   open = model(false);

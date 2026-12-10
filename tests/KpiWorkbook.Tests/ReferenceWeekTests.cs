@@ -69,21 +69,42 @@ public sealed class ReferenceWeekTests(ITestOutputHelper output)
             Assert.Equal(53, k["C1"].Value);
             Assert.Equal(349, k["D1"].Value);
             Assert.Equal((2, 232), (k["D6"].Numerator, k["D6"].Denominator));
-            Assert.Null(k["A1"].Value);   // needs the OPD consultations entered
+            Assert.DoesNotContain("A1", k.Keys); // removed in spec v1.1
+            Assert.Equal("admissions", r.IntraOp.Source); // no SSI report yet: the admissions files
             Assert.Null(k["C13"].Value);  // needs the hospital's OR sessions
-            Assert.Null(k["C14"].Value);  // needs the anaesthesia duration entered
+            Assert.Null(k["C14"].Value);  // no SSI report and nothing entered
 
             var cats = r.Insurance.RejectionList.GroupBy(x => x.Category).ToDictionary(g => g.Key, g => g.Count());
             Assert.Equal(61, r.Insurance.RejectionList.Count);
             Assert.Equal((28, 13, 6, 14), (cats["Medical"], cats["Technical"], cats["Policy"], cats["Unclassified"]));
 
-            // What the files lack, entered on the week.
-            var opd = r.ClinicsA.ToDictionary(c => c, _ => 50);
-            r = await service.UpdateAsync("test", r.Week.Id, null, null, false, null, false, new KpiWeekEntries(opd, 95, 40), default);
+            // With no SSI report, the anaesthesia duration entered on the week.
+            r = await service.UpdateAsync("test", r.Week.Id, null, null, false, null, false, new KpiWeekEntries(95, 40), default);
             k = r.Kpis.ToDictionary(x => x.Code);
-            Assert.Equal(50 * r.ClinicsA.Count, k["A1"].Denominator);
             Assert.Equal(95, k["C14"].Value);
             Assert.Equal(223, r.Booking.CasesPerformed); // the typed cases performed are kept
+
+            // The SSI report (spec v1.1): surgical volume, A9 and the intra-op KPIs come from it.
+            if (File("4-") is { } ssiPath)
+            {
+                await using (var ssi = System.IO.File.OpenRead(ssiPath))
+                    r = await service.ReplaceFileAsync("test", r.Week.Id, new KpiUpload(KpiService.Ssi, Path.GetFileName(ssiPath), ssi), default);
+                k = r.Kpis.ToDictionary(x => x.Code);
+                foreach (var x in r.Kpis.Where(x => x.Group == "C" || x.Code is "A9" or "A6")) output.WriteLine($"SSI {x.Code} {x.Value} {x.Numerator}/{x.Denominator} n={x.Basis} {x.Detail}");
+                foreach (var c in r.Checks) output.WriteLine($"{c.Status} {c.Check}: {c.Result}");
+                Assert.Equal("ssi", r.IntraOp.Source);
+                Assert.True(r.Week.SsiRows > 900);
+                Assert.True(k["C1"].Value > 100, "surgical volume from the SSI report");
+                Assert.Equal(r.IntraOp.Cases, (int)k["C1"].Value!.Value);
+                Assert.NotNull(k["A9"].Value);
+                Assert.Equal(r.IntraOp.Opd + r.IntraOp.Er, k["A9"].Denominator);
+                Assert.NotNull(k["C2"].Value);
+                Assert.NotEqual(95, k["C14"].Value); // from the SSI times, not the entry
+                Assert.Equal(223, r.Booking.CasesPerformed); // still the typed figure
+                r = await service.UpdateAsync("test", r.Week.Id, null, null, true, null, false, null, default);
+                Assert.Equal("ssi", r.Booking.CasesSource);
+                Assert.Equal(r.IntraOp.Cases, r.Booking.CasesPerformed);
+            }
 
             await service.SaveHospitalAsync("al-suwaidi", null, ["OR 1", "OR 2", "OR 3", "OR 4"], "07:00", "15:00", [0, 1, 2, 3, 4], default);
             r = System.Text.Json.JsonSerializer.Deserialize<KpiWeekResult>(await service.ResultJsonAsync(r.Week.Id, default), KpiService.Json)!;

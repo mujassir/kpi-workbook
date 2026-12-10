@@ -126,4 +126,51 @@ public static class KpiFileReader
     }
 }
 
+/// <summary>How a date written on the cancellation form reads with the format chosen on import.</summary>
+/// <param name="Note">null · "ambiguous" (day and month both ≤ 12, read with the format) · "other-format" (fits only the other format: not read) · "unreadable".</param>
+public sealed record KpiFormDate(DateTime? Date, string? Note);
+
+public static class KpiDateFormat
+{
+    public const string DayFirst = "dmy", MonthFirst = "mdy";
+
+    /// <summary>"dmy" (the default) or "mdy"; anything else is refused.</summary>
+    public static string Parse(string? value) => string.IsNullOrWhiteSpace(value) ? DayFirst
+        : value.Trim().ToLowerInvariant() switch { DayFirst => DayFirst, MonthFirst => MonthFirst, _ => throw new KpiFileException("The date format must be DD/MM/YYYY (dmy) or MM/DD/YYYY (mdy).") };
+
+    public static string Label(string format) => format == MonthFirst ? "MM/DD/YYYY" : "DD/MM/YYYY";
+
+    private static readonly System.Text.RegularExpressions.Regex Numeric =
+        new(@"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?)?$");
+
+    /// <summary>
+    /// A cancellation-form date. Excel dates and serial numbers are taken as they are; ISO (yyyy-mm-dd) and month-name dates are
+    /// unambiguous. A numeric day/month/year text is read with the chosen format, with the year; the time is dropped.
+    /// </summary>
+    public static KpiFormDate Read(object? v, string format)
+    {
+        switch (v)
+        {
+            case null or DBNull: return new(null, null);
+            case DateTime dt: return new(dt.Date, null);
+            case double d when d > 20000 && d < 80000: return new(DateTime.FromOADate(d).Date, null);
+        }
+        var s = KpiFileReader.Text(v);
+        if (s is null || s == "0") return new(null, null);
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim();
+        var m = Numeric.Match(s);
+        if (!m.Success)
+        {
+            var other = KpiFileReader.Date(s);
+            return new(other?.Date, other is null ? "unreadable" : null);
+        }
+        int a = int.Parse(m.Groups[1].Value), b = int.Parse(m.Groups[2].Value), y = int.Parse(m.Groups[3].Value);
+        if (y < 100) y += 2000;
+        DateTime? Make(int day, int month) => month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(y, month) ? new DateTime(y, month, day) : null;
+        var (mine, theirs) = format == MonthFirst ? (Make(b, a), Make(a, b)) : (Make(a, b), Make(b, a));
+        if (mine is { } ok) return new(ok, a <= 12 && b <= 12 && a != b ? "ambiguous" : null);
+        return new(null, theirs is null ? "unreadable" : "other-format");
+    }
+}
+
 public sealed class KpiFileException(string message) : Exception(message);

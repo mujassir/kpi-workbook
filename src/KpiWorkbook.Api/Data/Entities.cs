@@ -1,8 +1,9 @@
 namespace KpiWorkbook.Api.Data;
 
-// OR Performance Dashboard: the weekly OR KPIs of each hospital (ORT001 DDS KPI specification v1.0), from three
-// source files: admission requests, the Approval Desk report and the same-day cancellation form. Each import is one
-// week of one hospital (the master row) holding the rows of its three source files. The KPIs are calculated when a
+// OR Performance Dashboard: the weekly OR KPIs of each hospital (ORT001 DDS KPI specification v1.1), from four
+// source files: admission requests, the Approval Desk report, the same-day cancellation form and the SSI report. Each
+// import is one week of one hospital (the master row) holding the rows of its source files. A week can instead hold
+// only KPI values imported from a compiled WDS workbook (Imported), to give the trends their history. The KPIs are calculated when a
 // file, the week or the settings change, and the result is kept on the week (ResultJson).
 
 /// <summary>A hospital of the group. Every week belongs to one; the KPI definitions, clinic lists and rules are shared.</summary>
@@ -32,9 +33,9 @@ public class KpiWeek
     public DateTime WeekStart { get; set; }
     /// <summary>True when the user chose the week; otherwise it follows the admission-request dates.</summary>
     public bool WeekStartFixed { get; set; }
-    /// <summary>Cases performed in the week, typed by hand: overrides the count from the admissions file in the same-day cancellation rate.</summary>
+    /// <summary>Cases performed in the week, typed by hand: overrides the count from the SSI report in the same-day cancellation rate.</summary>
     public int? ElectiveCasesPerformed { get; set; }
-    /// <summary>What the three files do not hold, entered on the week (KpiWeekEntries as JSON): OPD consultations per clinic, anaesthesia minutes.</summary>
+    /// <summary>What the files do not hold, entered on the week (KpiWeekEntries as JSON): anaesthesia minutes, for weeks with no SSI report.</summary>
     public string? EntriesJson { get; set; }
     /// <summary>The calculation version the stored result was made with; older results are recalculated on start.</summary>
     public int CalcVersion { get; set; }
@@ -44,6 +45,14 @@ public class KpiWeek
     public int AdmissionRows { get; set; }
     public int ApprovalRows { get; set; }
     public int CancellationRows { get; set; }
+    public string? SsiFile { get; set; }
+    public int SsiRows { get; set; }
+    /// <summary>True when the week holds only KPI values imported from a compiled WDS workbook (ImportedValuesJson), no files.</summary>
+    public bool Imported { get; set; }
+    /// <summary>The imported KPI values, code → value, as JSON.</summary>
+    public string? ImportedValuesJson { get; set; }
+    /// <summary>The workbook the values were imported from.</summary>
+    public string? ImportedFrom { get; set; }
     /// <summary>Status and the eight KPI values, for the weeks list and trends.</summary>
     public string? MetricsJson { get; set; }
     /// <summary>The whole calculated result (every dashboard), so a dashboard opens without recalculating.</summary>
@@ -119,12 +128,70 @@ public class KpiCancellationRow
     public string? SpecifyReason { get; set; }
     public string? Reason { get; set; }
     public string? Rescheduled { get; set; }
+    /// <summary>How the date was read with the format chosen on import: "ambiguous" (day and month both ≤ 12), "other-format" (fits only the other format: not read).</summary>
+    public string? DateNote { get; set; }
+}
+
+/// <summary>
+/// A row of the SSI report (surgical safety record), read by position: the export has no header row. One row per procedure;
+/// a case is one OTReservationID (else AdmissionNo and date). Times are as written (HHMM).
+/// </summary>
+public class KpiSsiRow
+{
+    public Guid Id { get; set; }
+    public Guid WeekId { get; set; }
+    public int RowNo { get; set; }
+    public string? SsiId { get; set; }
+    public DateTime? SurgeryDate { get; set; }
+    public string? PatientId { get; set; }
+    public string? AdmissionNo { get; set; }
+    public string? OtReservationId { get; set; }
+    public string? OrRoom { get; set; }
+    public string? ProcedureCode { get; set; }
+    public string? ProcedureName { get; set; }
+    public string? Specialty { get; set; }
+    /// <summary>Hold, or Deleted (left out).</summary>
+    public string? Status { get; set; }
+    public string? Surgeon { get; set; }
+    public string? Anaesthetist { get; set; }
+    public string? RoomIn { get; set; }
+    public string? RoomOut { get; set; }
+    public string? AnaesthesiaStart { get; set; }
+    public string? AnaesthesiaEnd { get; set; }
+    public string? OperationStart { get; set; }
+    public string? OperationEnd { get; set; }
+    /// <summary>Every column of the row, column letter → value.</summary>
+    public string? RowJson { get; set; }
+}
+
+/// <summary>A category of the rejection (B4) or cancellation (B7) split, set in Settings. Unclassified is built in and never stored.</summary>
+public class KpiCategory
+{
+    public Guid Id { get; set; }
+    /// <summary>"rejection" or "cancellation".</summary>
+    public string Kind { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary>Cancellations: the patient no-show category of D6.</summary>
+    public bool NoShow { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>
+/// Maps a same-day cancellation to a category when its reason or specify-reason text contains <see cref="Phrase"/> (case,
+/// extra spaces and invisible characters ignored). Tried in <see cref="SortOrder"/> after the reason itself; the first match wins.
+/// </summary>
+public class KpiCancellationRule
+{
+    public Guid Id { get; set; }
+    public string Phrase { get; set; } = "";
+    public string Category { get; set; } = "";
+    public int SortOrder { get; set; }
 }
 
 /// <summary>
 /// Maps an insurance rejection to a category: when the Approval Desk "Last Remark" contains <see cref="Phrase"/>
 /// (case, extra spaces and invisible characters ignored), the rejection gets <see cref="Category"/>. Rules are tried
-/// in <see cref="SortOrder"/>; the first match wins. This mapping is the only source of a rejection's category.
+/// in <see cref="SortOrder"/>; the first match wins. Used when the report's own rejection reasons sheet has no category.
 /// </summary>
 public class KpiRejectionRule
 {

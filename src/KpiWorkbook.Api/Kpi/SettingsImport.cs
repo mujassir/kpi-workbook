@@ -53,10 +53,10 @@ public static class SettingsImport
         return new SettingsImportPreview(fileName, clinics, targets, surgeons, rules, notes);
     }
 
-    private static KpiSheet? Sheet(List<KpiSheet> sheets, string name) =>
+    public static KpiSheet? Sheet(List<KpiSheet> sheets, string name) =>
         sheets.FirstOrDefault(s => string.Equals(s.Name.Trim(), name, StringComparison.OrdinalIgnoreCase));
 
-    private static string? At(object?[] row, int col) => col >= 0 && col < row.Length ? KpiFileReader.Text(row[col])?.Trim() : null;
+    public static string? At(object?[] row, int col) => col >= 0 && col < row.Length ? KpiFileReader.Text(row[col])?.Trim() : null;
 
     /// <summary>(row, col) of the first cell whose text starts with <paramref name="prefix"/>.</summary>
     private static (int Row, int Col)? Find(KpiSheet s, string prefix, int maxRows = 40)
@@ -101,8 +101,8 @@ public static class SettingsImport
         return list.Count > 0 ? list : null;
     }
 
-    /// <summary>The KPIs the WDS workbook's KPI Ref tab holds (its KPI 1–8 are the specification's A1–A8).</summary>
-    private static readonly string[] WdsCodes = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"];
+    /// <summary>The KPIs the WDS workbook's KPI Ref tab holds (its KPI 2–8 are the specification's A2–A8; its KPI 1, clinic conversion, was removed in v1.1).</summary>
+    private static readonly string[] WdsCodes = ["A2", "A3", "A4", "A5", "A6", "A7", "A8"];
 
     /// <summary>The workbook's rejection categories, by the specification's names.</summary>
     private static string SpecCategory(string c) => c.Trim() switch
@@ -113,19 +113,26 @@ public static class SettingsImport
         var x => x,
     };
 
-    /// <summary>KPI Ref: three process blocks, each with rows numbered 1, 2, … under a header row (# · KPI · … · Baseline · … · Target).</summary>
-    private static List<KpiTargetDto> Targets(KpiSheet s)
+    /// <summary>A KPI row of the KPI Ref tab: its code, row index, and the Baseline and Target columns of its block's header.</summary>
+    public sealed record KpiRefRow(string Code, int Row, int BaseCol, int TargetCol);
+
+    /// <summary>
+    /// KPI Ref: three process blocks, each with rows numbered 1, 2, … under a header row (# · KPI · … · Baseline · … · Target).
+    /// OPD 1 (clinic conversion, A1 before spec v1.1) is left out.
+    /// </summary>
+    public static List<KpiRefRow> KpiRefRows(KpiSheet s)
     {
         var codes = new Dictionary<(string Block, int No), string>
         {
-            [("OPD", 1)] = "A1", [("OPD", 2)] = "A2", [("OPD", 3)] = "A3", [("OPD", 4)] = "A4", [("OPD", 5)] = "A5",
+            [("OPD", 2)] = "A2", [("OPD", 3)] = "A3", [("OPD", 4)] = "A4", [("OPD", 5)] = "A5",
             [("DISCHARGE", 1)] = "A6", [("DISCHARGE", 2)] = "A7", [("ER", 1)] = "A8",
         };
-        var found = new Dictionary<string, (double? Baseline, double? Target)>();
+        var found = new List<KpiRefRow>();
         string? block = null;
         int noCol = -1, baseCol = -1, targetCol = -1;
-        foreach (var row in s.Rows)
+        for (var r = 0; r < s.Rows.Count; r++)
         {
+            var row = s.Rows[r];
             var texts = row.Select((c, i) => (i, t: KpiFileReader.Text(c)?.Trim())).Where(x => x.t is not null).ToList();
             var process = texts.FirstOrDefault(x => x.t!.StartsWith("PROCESS", StringComparison.OrdinalIgnoreCase)).t;
             if (process is not null)
@@ -143,13 +150,19 @@ public static class SettingsImport
                 continue;
             }
             if (block is null || noCol < 0 || !int.TryParse(At(row, noCol), out var no) || !codes.TryGetValue((block, no), out var code)) continue;
-            if (!found.ContainsKey(code)) found[code] = (Number(row, baseCol), targetCol > 0 ? Number(row, targetCol) : null);
+            if (found.All(f => f.Code != code)) found.Add(new KpiRefRow(code, r, baseCol, targetCol));
         }
+        return found;
+    }
+
+    private static List<KpiTargetDto> Targets(KpiSheet s)
+    {
+        var found = KpiRefRows(s).ToDictionary(r => r.Code, r => (Baseline: Number(s.Rows[r.Row], r.BaseCol), Target: r.TargetCol > 0 ? Number(s.Rows[r.Row], r.TargetCol) : null));
         return KpiCatalog.All.Where(d => found.ContainsKey(d.Code))
             .Select(d => new KpiTargetDto(d.Code, d.Group, d.Name, d.Unit, d.Better, found[d.Code].Baseline, found[d.Code].Target)).ToList();
     }
 
-    private static double? Number(object?[] row, int col) =>
+    public static double? Number(object?[] row, int col) =>
         col >= 0 && col < row.Length ? row[col] switch
         {
             double d => d,
