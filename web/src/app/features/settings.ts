@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -31,8 +31,35 @@ abstract class SettingsSection {
   error = signal<string | null>(null);
   notice = signal<string | null>(null);
   protected abstract fill(s: Settings): void;
+  /**
+   * The page's editable rows, for the unsaved-changes prompt: null on pages that save one row at a time.
+   * Compared with the copy taken when the rows were loaded or saved.
+   */
+  protected formState(): unknown { return null; }
+  private saved: string | null = null;
+  private snapshot(): void { this.saved = JSON.stringify(this.formState()); }
+  /** Edits not saved yet. */
+  dirty(): boolean { return this.saved !== null && this.formState() !== null && JSON.stringify(this.formState()) !== this.saved; }
 
-  constructor() { effect(() => { const s = this.res.value(); if (s) this.fill(s); }); }
+  /** Asked before leaving the page (the route's canDeactivate) or switching the scope: true when there is nothing to lose or the user agrees. */
+  async canLeave(): Promise<boolean> {
+    if (!this.dirty()) return true;
+    return this.ask.ask({ title: 'Leave without saving?', ok: 'Leave without saving', danger: true,
+      message: 'Your changes on this page are not saved yet. Leave and they are lost; stay and press Save to keep them.' });
+  }
+  async pickScope(slug: string | null): Promise<void> {
+    if (slug === this.scope() || !await this.canLeave()) return;
+    this.saved = null;
+    this.scope.set(slug);
+  }
+
+  constructor() {
+    effect(() => { const s = this.res.value(); if (s) { this.fill(s); this.snapshot(); } });
+    // Reloading or closing the tab: the browser asks with its own prompt.
+    const unload = (e: BeforeUnloadEvent) => { if (this.dirty()) e.preventDefault(); };
+    window.addEventListener('beforeunload', unload);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('beforeunload', unload));
+  }
 
   protected async put(body: Partial<Record<'clinicsA' | 'clinicsB' | 'targets' | 'surgeons' | 'rejectionRules' | 'rejectionCategories' | 'cancellationCategories' | 'cancellationRules', unknown>>): Promise<void> {
     await this.call(() => firstValueFrom(this.api.put<Settings>('kpi/settings', { ...body, hospital: this.scope() })),
@@ -41,7 +68,7 @@ abstract class SettingsSection {
 
   private async call(fn: () => Promise<Settings>, done: string): Promise<void> {
     this.busy.set(true); this.error.set(null); this.notice.set(null);
-    try { this.fill(await fn()); this.notice.set(done); this.store.refresh(); }
+    try { this.fill(await fn()); this.snapshot(); this.notice.set(done); this.store.refresh(); }
     catch (e) { this.error.set(toApiError(e).message); }
     finally { this.busy.set(false); }
   }
@@ -83,9 +110,9 @@ const STYLES = `
 const SCOPE_BAR = `
   @if (auth.isGroup()) {
     <div class="seg" role="group" aria-label="Scope">
-      @if (groupScope) { <button type="button" [class.on]="scope() === null" (click)="scope.set(null)">Group (all hospitals)</button> }
+      @if (groupScope) { <button type="button" [class.on]="scope() === null" (click)="pickScope(null)">Group (all hospitals)</button> }
       @for (h of hospitals.list.value() ?? []; track h.slug) {
-        <button type="button" [class.on]="scope() === h.slug" (click)="scope.set(h.slug)">{{ h.name }}</button>
+        <button type="button" [class.on]="scope() === h.slug" (click)="pickScope(h.slug)">{{ h.name }}</button>
       }
     </div>
   }`;
@@ -168,6 +195,7 @@ export class ClinicsPage extends SettingsSection {
     rows.splice(i, 1);
   }
   private names(l: 'A' | 'B'): string[] { return this.lists[l].map(c => c.name.trim()).filter(Boolean); }
+  protected override formState(): unknown { return { A: this.names('A'), B: this.names('B') }; }
   add(): void {
     const c = { key: this.next++, name: '', added: true };
     this.lists[this.list()].push(c);
@@ -274,6 +302,10 @@ export class TargetsPage extends SettingsSection {
   };
   private round(v: number | null, unit: string): number | null { const i = this.toInput(v, unit); return i === null ? null : this.fromInput(i, unit); }
   /** A hospital's boxes hold only its own overrides; empty boxes show the group's value as a placeholder. */
+  protected override formState(): unknown {
+    const v = (x: number | null | string | undefined) => x === null || x === undefined || x === '' ? null : Number(x);
+    return this.targets.map(t => [t.code, v(t.baseline), v(t.target)]);
+  }
   protected fill(s: Settings): void {
     this.targets = s.targets.map(t => ({ ...t, baseline: this.toInput(t.baseline, t.unit), target: this.toInput(t.target, t.unit) }));
   }
@@ -316,6 +348,9 @@ abstract class MappingSection extends SettingsSection {
     this.rules = this.rulesOf(s).map(r => ({ phrase: r.phrase, cat: keyOf(r.category) }));
   }
   rulesIn = (key: number) => this.rules.filter(r => r.cat === key).length;
+  protected override formState(): unknown {
+    return { cats: this.cats.map(c => [c.name.trim(), c.noShow]), rules: this.rules.map(r => [r.phrase.trim(), r.cat === '' ? '' : this.catName(r.cat)]) };
+  }
   addCategory(): void {
     this.cats.push({ key: this.nextKey++, name: '', noShow: false });
     const i = this.cats.length - 1;

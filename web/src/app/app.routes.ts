@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
 import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
 import { SettingsImportPage } from './features/settings-import';
+import { unsavedGuard } from './core/unsaved';
 import { CancellationRulesPage, ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
 import { NewWeekPage, WeekDetailsPage, WeeksPage } from './features/weeks';
 import { PastWeeksPage } from './features/past-weeks';
@@ -33,10 +34,10 @@ export const routes: Routes = [
       { path: 'settings', canActivate: [adminGuard], children: [
         { path: '', pathMatch: 'full', redirectTo: 'hospitals' },
         { path: 'hospitals', component: HospitalsPage, title: 'Hospitals · OR Performance Dashboard' },
-        { path: 'clinics', component: ClinicsPage, canActivate: [groupAdminGuard], title: 'Clinics · OR Performance Dashboard' },
-        { path: 'targets', component: TargetsPage, title: 'Baselines and targets · OR Performance Dashboard' },
-        { path: 'rules', component: RulesPage, canActivate: [groupAdminGuard], title: 'Rejection mapping · OR Performance Dashboard' },
-        { path: 'cancellation-rules', component: CancellationRulesPage, canActivate: [groupAdminGuard], title: 'Cancellation mapping · OR Performance Dashboard' },
+        { path: 'clinics', component: ClinicsPage, canDeactivate: [unsavedGuard], canActivate: [groupAdminGuard], title: 'Clinics · OR Performance Dashboard' },
+        { path: 'targets', component: TargetsPage, canDeactivate: [unsavedGuard], title: 'Baselines and targets · OR Performance Dashboard' },
+        { path: 'rules', component: RulesPage, canDeactivate: [unsavedGuard], canActivate: [groupAdminGuard], title: 'Rejection mapping · OR Performance Dashboard' },
+        { path: 'cancellation-rules', component: CancellationRulesPage, canDeactivate: [unsavedGuard], canActivate: [groupAdminGuard], title: 'Cancellation mapping · OR Performance Dashboard' },
         { path: 'surgeons', component: SurgeonsPage, title: 'Surgeon roster · OR Performance Dashboard' },
         { path: 'users', component: UsersPage, canActivate: [groupAdminGuard], title: 'Users · OR Performance Dashboard' },
         { path: 'import', component: SettingsImportPage, canActivate: [groupAdminGuard], title: 'Import settings · OR Performance Dashboard' },
