@@ -277,10 +277,6 @@ function readTiles(): 'tiles' | 'range' {
     </v-page>
   `,
   styles: `
-    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
-    .seg button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 13px; color: var(--text-2); }
-    .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
-    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .sec { font-size: 16px; margin: 18px 0 12px; }
     .sec:first-of-type { margin-top: 0; }
     .grid.kpis { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-auto-rows: 1fr; align-items: stretch; }
@@ -288,8 +284,8 @@ function readTiles(): 'tiles' | 'range' {
     .scroll { overflow-x: auto; }
     .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
     table.cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
-    table.cmp th, table.cmp td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    table.cmp thead th { color: var(--text-3); font-weight: 600; font-size: 12px; }
+    table.cmp th, table.cmp td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    table.cmp thead th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
     table.cmp tr.grp th { padding-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); }
     table.cmp td:first-child { white-space: normal; min-width: 240px; }
     table.cmp .n { text-align: right; font-variant-numeric: tabular-nums; }
@@ -297,8 +293,8 @@ function readTiles(): 'tiles' | 'range' {
     table.cmp .better { color: var(--good); font-weight: 600; } table.cmp .worse { color: var(--bad); font-weight: 600; } table.cmp .same { color: var(--text-3); }
     .st { font-size: 12px; font-weight: 600; } .st.on { color: var(--good); } .st.off { color: var(--bad); } .st.none, .st.nodata { color: var(--text-3); }
     table.rej { width: 100%; border-collapse: collapse; font-size: 13px; }
-    table.rej th, table.rej td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    table.rej th { color: var(--text-3); font-weight: 600; font-size: 12px; }
+    table.rej th, table.rej td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    table.rej th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
     table.rej tr.todo td { background: var(--warn-soft); }
     table.rej .remark { min-width: 260px; max-width: 420px; }
     table.rej .cat { min-width: 140px; font-weight: 600; }
@@ -410,10 +406,6 @@ export class Dashboard {
     </v-page>
   `,
   styles: `
-    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
-    .seg button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 13px; color: var(--text-2); }
-    .seg button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
-    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   `,
 })
 export class TrendsPage {
@@ -536,10 +528,10 @@ export class TrendsPage {
     .scroll { overflow-x: auto; }
     .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
     table.grid-t { width: 100%; border-collapse: collapse; font-size: 13px; }
-    table.grid-t th, table.grid-t td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    table.grid-t thead th { color: var(--text-3); font-weight: 600; font-size: 12px; white-space: nowrap; }
-    table.grid-t thead th.hcol { color: var(--text); font-size: 13px; border-bottom: none; }
-    table.grid-t thead th.sub { font-weight: 400; font-size: 11px; }
+    table.grid-t th, table.grid-t td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    table.grid-t thead th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+    table.grid-t thead th.hcol { color: var(--text); font-size: 13px; border-bottom: none; text-transform: none; letter-spacing: 0; }
+    table.grid-t thead th.sub { font-weight: 500; font-size: 11px; text-transform: none; letter-spacing: 0; }
     table.grid-t tr.grp th { padding-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); }
     table.grid-t td:first-child { min-width: 240px; }
     .n { text-align: right; font-variant-numeric: tabular-nums; }

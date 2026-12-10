@@ -91,8 +91,8 @@ const sunday = (v: string): string => {
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .scroll { overflow-x: auto; margin-top: 10px; }
     table.d { border-collapse: collapse; font-size: 13px; min-width: 100%; }
-    table.d th { text-align: left; font-size: 12px; color: var(--text-3); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    table.d td { padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    table.d th { text-align: left; color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    table.d td { padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
     table.d .num { text-align: right; font-variant-numeric: tabular-nums; }
     tr.off td { color: var(--text-3); }
   `,

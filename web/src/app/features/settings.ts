@@ -84,27 +84,24 @@ const STYLES = `
   .cat-head h2 { margin: 0 0 6px; }
   textarea { width: 100%; font: inherit; box-sizing: border-box; }
   table.tg { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
-  table.tg td, table.tg th { padding: 6px; border-bottom: 1px solid var(--border); text-align: left; }
-  table.tg th { color: var(--text-3); font-size: 12px; font-weight: 600; }
+  table.tg td, table.tg th { padding: 8px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  table.tg th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
   table.tg input[type=number] { width: 110px; }
+  @media (max-width: 760px) { table.tg { display: block; overflow-x: auto; } }
   table.tg input[type=text], table.tg input:not([type]) { width: 100%; min-width: 140px; box-sizing: border-box; }
   table.tg select { min-width: 200px; }
   .n { width: 32px; }
   .act { width: 110px; white-space: nowrap; }
   table.tg th.act, table.tg td.act { text-align: right; }
   td.act .icon + .icon, td.act .btn + .btn { margin-left: 4px; }
-  .icon { font: inherit; border: 1px solid var(--border); background: var(--surface); border-radius: 6px; width: 28px; height: 28px; cursor: pointer; color: var(--text-2); }
-  .icon:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-strong); }
+  .icon { font: inherit; border: 1px solid var(--border); background: var(--surface-solid); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; color: var(--text-2); transition: background var(--fast), color var(--fast); }
+  .icon:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
+  .icon:focus-visible { outline: none; box-shadow: var(--ring); }
   .icon:disabled { opacity: .35; cursor: default; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
   .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   section.card + section.card { margin-top: 14px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface-solid); }
-  .seg button { all: unset; cursor: pointer; padding: 6px 14px; font-size: 13px; color: var(--text-2); white-space: nowrap; }
-  .seg button + button { border-left: 1px solid var(--border); }
-  .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
-  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 `;
 /** The scope buttons: the group (on the targets page) and each hospital. */
 const SCOPE_BAR = `
@@ -1053,11 +1050,11 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     form > p { margin: 0; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; }
     .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
-    .btn.danger:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: #fff; }
+    .btn.danger:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: var(--on-bad); }
 
-    dialog.clear { padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-solid); color: var(--text);
+    dialog.clear { padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-solid); color: var(--text);
                    box-shadow: var(--shadow-lg); width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
-    dialog.clear::backdrop { background: rgba(15, 23, 42, .45); backdrop-filter: blur(2px); }
+    dialog.clear::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
     dialog.clear form { display: grid; gap: 12px; padding: 20px; justify-items: stretch; }
     dialog.clear h2 { margin: 0; font-size: 17px; color: var(--bad); }
     dialog.clear p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
@@ -1078,7 +1075,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     dialog.clear .type { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); max-width: 360px; }
     dialog.clear .type input { width: 100%; box-sizing: border-box; }
     dialog.clear .actions { display: flex; justify-content: flex-end; gap: 10px; }
-    dialog.clear .ok { background: var(--bad); border-color: transparent; color: #fff; }
+    dialog.clear .ok { background: var(--bad); border-color: transparent; color: var(--on-bad); }
     dialog.clear .ok:disabled { opacity: .5; cursor: not-allowed; }
   `,
 })

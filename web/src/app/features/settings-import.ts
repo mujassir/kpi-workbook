@@ -206,8 +206,8 @@ const same = (a: number | null, b: number | null): boolean => a === null || b ==
     .chk { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
     .scroll { overflow-x: auto; }
     table.d { width: 100%; border-collapse: collapse; font-size: 13px; }
-    table.d th, table.d td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    table.d th { color: var(--text-3); font-size: 12px; font-weight: 600; }
+    table.d th, table.d td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    table.d th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
     tr.added td { background: color-mix(in srgb, var(--good) 14%, transparent); }
     tr.removed td { background: color-mix(in srgb, var(--bad) 12%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 60%, transparent); }
     td.changed { background: color-mix(in srgb, var(--warn, #d97706) 18%, transparent); font-weight: 600; }

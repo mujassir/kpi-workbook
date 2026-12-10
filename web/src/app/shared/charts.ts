@@ -365,7 +365,7 @@ export const countTick = (v: number): string => v >= 1000 ? `${formatDec(String(
     }
   `,
   styles: `:host { display: block; position: relative; }
-           .c-cols { display: grid; grid-template-columns: 44px 1fr; grid-template-rows: 200px auto; column-gap: 8px; }
+           .c-cols { display: grid; grid-template-columns: 44px minmax(0, 1fr); grid-template-rows: 200px auto; column-gap: 8px; }
            .c-y { position: relative; }
            .c-ytick { position: absolute; right: 0; transform: translateY(50%); font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
            .c-area { position: relative; display: flex; align-items: stretch; }
@@ -474,7 +474,7 @@ export class Columns {
     }
   `,
   styles: `:host { display: block; position: relative; }
-           .c-line { display: grid; grid-template-columns: 44px 1fr; grid-template-rows: 200px auto; column-gap: 8px; }
+           .c-line { display: grid; grid-template-columns: 44px minmax(0, 1fr); grid-template-rows: 200px auto; column-gap: 8px; }
            .c-y { position: relative; }
            .c-ytick { position: absolute; right: 0; transform: translateY(50%); font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
            .c-plot { position: relative; min-width: 0; min-height: 0; }

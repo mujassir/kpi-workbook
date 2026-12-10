@@ -224,17 +224,20 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
   styles: `
     input[type=file] { display: none; }
     .zone { border-radius: var(--radius-sm); transition: background .15s, box-shadow .15s; }
-    .zone.over .target { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
+    .zone.over .target { border-color: var(--accent); border-style: solid; background: var(--accent-soft); color: var(--accent-strong); }
     .zone.off { opacity: .6; }
-    .target { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; justify-items: center; gap: 6px; text-align: center; padding: 28px 12px;
-              border: 1.5px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--text-2); font-size: 14px; background: var(--surface-2); }
-    .target:hover:not(:disabled), .target:focus-visible { border-color: var(--accent); color: var(--accent-strong); }
-    .target:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+    .target { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; justify-items: center; gap: 8px; text-align: center; padding: 36px 16px;
+              border: 1.5px dashed var(--border-strong); border-radius: var(--radius); color: var(--text-2); font-size: 14px;
+              background: radial-gradient(400px 140px at 50% 0%, var(--accent-softer), transparent 70%), var(--surface-2); transition: border-color var(--fast), background var(--fast), color var(--fast); }
+    .target v-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface-solid); color: var(--accent);
+                     border: 1px solid var(--border); box-shadow: var(--shadow-sm); margin-bottom: 4px; }
+    .target:hover:not(:disabled), .target:focus-visible { border-color: var(--accent); color: var(--text); }
+    .target:focus-visible { box-shadow: var(--ring); }
     .target u { color: var(--accent-strong); text-underline-offset: 2px; }
     .target .faint { font-size: 12px; }
     .files { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
-    .files th { text-align: left; font-size: 12px; color: var(--text-3); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-    .files td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .files th { text-align: left; color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    .files td { padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
     .files .fname { width: 40%; }
     .files .fname div { display: grid; gap: 2px; min-width: 200px; }
     .files .fname strong { overflow-wrap: anywhere; }
