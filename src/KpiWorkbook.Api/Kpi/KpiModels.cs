@@ -205,7 +205,9 @@ public sealed record KpiTrendWeek(Guid Id, string Title, string WeekStart, Dicti
 public sealed record KpiTrendSeries(string Code, string Group, string Name, string Unit, string Better, double? Baseline, double? Target);
 public sealed record KpiTrends(KpiHospitalRef? Hospital, List<KpiTrendSeries> Kpis, List<KpiTrendWeek> Weeks);
 
-public sealed record KpiGroupCell(Guid? WeekId, double? Value, double? Previous, double? Change, string? Direction, string Status, int? Basis);
+/// <summary>One hospital (or the group) for one KPI. Baseline and Target are the ones that apply to it: the hospital's own, else the group's.</summary>
+public sealed record KpiGroupCell(Guid? WeekId, double? Value, double? Previous, double? Change, string? Direction, string Status, int? Basis,
+    double? Baseline = null, double? Target = null);
 public sealed record KpiGroupRow(string Code, string Group, string Name, string Unit, string Better, double? Target,
     Dictionary<string, KpiGroupCell> Hospitals, KpiGroupCell Total, string? Best, string? Worst, string Method, string Source);
 public sealed record KpiGroupHospital(string Slug, string Name, Guid? WeekId, string? WeekTitle, string? Status);

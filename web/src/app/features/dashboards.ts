@@ -13,7 +13,7 @@ import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { BarRow, CHARTS, ChartSeries } from '../shared/charts';
 import { Download } from '../shared/download';
-import { KpiCard, KpiInfo, KpiRange, Spark, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
+import { KpiCard, KpiInfo, KpiRange, MiniRange, RangeDomain, Spark, rangeDomain, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
 import { Col, UI } from '../shared/ui';
 
 export type View = 'overview' | 'opd' | 'er' | 'booking' | 'intraop' | 'supporting' | 'cancellations' | 'rejections' | 'above' | 'checks';
@@ -37,6 +37,12 @@ const TILES_KEY = 'kpi.tileView';
 const TILE_VIEWS: View[] = ['overview', 'opd', 'er', 'booking', 'intraop', 'supporting'];
 function readTiles(): 'tiles' | 'range' {
   try { return localStorage.getItem(TILES_KEY) === 'range' ? 'range' : 'tiles'; } catch { return 'tiles'; }
+}
+
+const GROUP_SHOW_KEY = 'kpi.groupShow';
+type GroupShow = 'numbers' | 'graph' | 'both';
+function readGroupShow(): GroupShow {
+  try { const v = localStorage.getItem(GROUP_SHOW_KEY); return v === 'numbers' || v === 'graph' ? v : 'both'; } catch { return 'both'; }
 }
 
 /** Every dashboard of the selected hospital and week (the pickers at the top). Which one comes from the route. */
@@ -438,21 +444,9 @@ export class TrendsPage {
 /** The three hospitals side by side for one reporting week, with the group total. */
 @Component({
   selector: 'v-group',
-  imports: [FormsModule, RouterLink, Download, KpiInfo, ...UI],
+  imports: [FormsModule, RouterLink, Download, KpiInfo, MiniRange, ...UI],
   template: `
-    <v-page title="Group overview" purpose="Every hospital's KPIs for the same reporting week, with the change against its previous week and the group total. Same definitions and rules for every hospital.">
-      <ng-container actions>
-        @if (res.value(); as g) {
-          @if (g.weekStarts.length) {
-            <label class="pick"><span class="sr-only">Week</span>
-              <select [ngModel]="g.weekStart" (ngModelChange)="week.set($event)" aria-label="Reporting week">
-                @for (w of g.weekStarts; track w) { <option [value]="w">{{ weekText(w) }}</option> }
-              </select>
-            </label>
-            <v-download [url]="exportUrl(g)" label="Download Excel" preparing="Preparing…" fallbackName="OR Performance - Group.xlsx" />
-          }
-        }
-      </ng-container>
+    <v-page title="Group overview" [wide]="true" purpose="Every hospital's KPIs for the same reporting week, with the change against its previous week and the group total. Same definitions and rules for every hospital.">
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         @if (res.value(); as g) {
           @if (!g.weekStarts.length) { <section class="card"><p class="faint">No week yet in any hospital.</p></section> }
@@ -467,6 +461,21 @@ export class TrendsPage {
                   } @else { <span class="faint">No week uploaded for these dates.</span> }
                 </div>
               }
+            </div>
+            <div class="show-bar">
+              <div class="seg" role="group" aria-label="Show">
+                @for (o of showOptions; track o.v) {
+                  <button type="button" [class.on]="show() === o.v" [attr.aria-pressed]="show() === o.v" (click)="setShow(o.v)">{{ o.label }}</button>
+                }
+              </div>
+              <div class="tools">
+                <label class="pick"><span class="sr-only">Week</span>
+                  <select [ngModel]="g.weekStart" (ngModelChange)="week.set($event)" aria-label="Reporting week">
+                    @for (w of g.weekStarts; track w) { <option [value]="w">{{ weekText(w) }}</option> }
+                  </select>
+                </label>
+                <v-download [url]="exportUrl(g)" label="Download Excel" preparing="Preparing…" fallbackName="OR Performance - Group.xlsx" />
+              </div>
             </div>
             <section class="card">
               <div class="scroll">
@@ -492,14 +501,24 @@ export class TrendsPage {
                           @for (h of g.hospitals; track h.slug) {
                             <td class="n cell">
                               @if (k.hospitals[h.slug]; as x) {
-                                <span [class]="'v ' + x.status">{{ kt(x.value, k.unit) }}</span>
-                                <span [class]="'d ' + (x.direction ?? '')">{{ arrow(x.direction, x.change) }} {{ ct(x.change, k.unit) }}</span>
+                                @if (show() !== 'graph') {
+                                  <span [class]="'v ' + x.status">{{ kt(x.value, k.unit) }}</span>
+                                  <span [class]="'d ' + (x.direction ?? '')">{{ arrow(x.direction, x.change) }} {{ ct(x.change, k.unit) }}</span>
+                                }
+                                @if (show() !== 'numbers') { <v-mini-range class="mini" [value]="x.value" [previous]="x.previous" [baseline]="x.baseline" [target]="x.target"
+                                              [better]="k.better" [unit]="k.unit" [status]="x.status" [domain]="dom(k)" /> }
                               } @else { <span class="faint">—</span> }
                             </td>
                           }
                           <td class="n cell total">
-                            <span class="v strong">{{ kt(k.total.value, k.unit) }}</span>
-                            <span [class]="'d ' + (k.total.direction ?? '')">{{ arrow(k.total.direction, k.total.change) }} {{ ct(k.total.change, k.unit) }}</span>
+                            @if (show() !== 'graph') {
+                              <span class="v strong">{{ kt(k.total.value, k.unit) }}</span>
+                              <span [class]="'d ' + (k.total.direction ?? '')">{{ arrow(k.total.direction, k.total.change) }} {{ ct(k.total.change, k.unit) }}</span>
+                            }
+                            @if (show() !== 'numbers') {
+                              <v-mini-range class="mini" [value]="k.total.value" [previous]="k.total.previous" [baseline]="k.total.baseline" [target]="k.total.target"
+                                            [better]="k.better" [unit]="k.unit" [status]="k.total.status" [domain]="dom(k)" />
+                            }
                           </td>
                           <td class="bw good">{{ hName(g, k.best) }}</td>
                           <td class="bw bad">{{ hName(g, k.worst) }}</td>
@@ -509,6 +528,9 @@ export class TrendsPage {
                   }
                 </table>
               </div>
+              @if (show() !== 'numbers') { <p class="faint note">Bar: right is better; one scale per row, so the hospitals can be compared. Filled dot this week (green on target, red off),
+                hollow dot last week, blue tick the target, grey tick the baseline; the bar is green past the target and red short of it.
+                @if (show() === 'graph') { Hover a bar for its figures. }</p> }
               <p class="faint note">Value colour: green on target, red off target (each hospital's own target). Change colour: green better, red worse than the hospital's previous week; rates change in percentage points.
                 Group = the three hospitals together: rates are Σ numerators ÷ Σ denominators, means and medians over every case, counts added up.</p>
             </section>
@@ -520,6 +542,8 @@ export class TrendsPage {
   styles: `
     .pick select { border-radius: 999px; padding: 6px 14px; font-size: 13px; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .show-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .hosp { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
     .h { display: grid; gap: 4px; padding: 14px 16px; }
     .h strong { font-size: 15px; }
@@ -533,7 +557,9 @@ export class TrendsPage {
     table.grid-t tr.grp th { padding-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); }
     table.grid-t td:first-child { min-width: 240px; }
     .n { text-align: right; font-variant-numeric: tabular-nums; }
-    .cell { white-space: nowrap; }
+    .cell { white-space: nowrap; min-width: 120px; }
+    .cell .mini { width: 120px; margin: 6px 0 0 auto; }
+    .cell .mini:first-child { margin-top: 2px; }
     .cell .v, .cell .d { display: block; }
     .cell .v { font-weight: 600; }
     .cell .v.on { color: var(--good); } .cell .v.off { color: var(--bad); }
@@ -558,4 +584,17 @@ export class GroupPage {
   hName = (g: GroupOverview, slug: string | null) => slug ? g.hospitals.find(h => h.slug === slug)?.name ?? '' : '—';
   exportUrl = (g: GroupOverview) => `${API}/kpi/group/export` + (g.weekStart ? `?weekStart=${g.weekStart}` : '');
   cell = (x: GroupCell | undefined) => x;
+  /** One scale per KPI row: every hospital's and the group's values, previous values, baselines and targets. */
+  private domains = computed(() => {
+    const g = this.res.value();
+    const m = new Map<string, RangeDomain | null>();
+    for (const k of g?.kpis ?? [])
+      m.set(k.code, rangeDomain([...Object.values(k.hospitals), k.total].flatMap(x => [x.value, x.previous, x.baseline, x.target])));
+    return m;
+  });
+  dom = (k: GroupRow) => this.domains().get(k.code) ?? null;
+  /** What each hospital cell shows: the figures, the range bar or both. Remembered in this browser. */
+  showOptions: { v: GroupShow; label: string }[] = [{ v: 'numbers', label: 'Numbers' }, { v: 'graph', label: 'Graph' }, { v: 'both', label: 'Both' }];
+  show = signal<GroupShow>(readGroupShow());
+  setShow(v: GroupShow): void { this.show.set(v); try { localStorage.setItem(GROUP_SHOW_KEY, v); } catch { /* private mode */ } }
 }

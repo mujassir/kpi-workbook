@@ -410,6 +410,94 @@ export class KpiRange extends KpiCard {
   });
 }
 
+// ── Compact range (a table cell) ──────────────────────────────────────────────
+
+/** The span a row of compact ranges shares, so the marks of every column can be compared. */
+export interface RangeDomain { min: number; max: number; }
+
+/** A shared domain for a set of values (with a little padding), or null when there are none. */
+export function rangeDomain(values: (number | null | undefined)[]): RangeDomain | null {
+  const all = values.filter(isNum);
+  if (!all.length) return null;
+  let min = Math.min(...all), max = Math.max(...all);
+  const pad = (max - min) * 0.08 || Math.abs(max) * 0.1 || 1;
+  return { min: min - pad, max: max + pad };
+}
+
+/**
+ * <v-kpi-range> made small enough for a table cell: the same zones (short of the target red, past it green), the target
+ * tick, last week hollow and this week filled. Right is always better. Pass a shared domain to line several cells up.
+ */
+@Component({
+  selector: 'v-mini-range',
+  template: `
+    @if (scale(); as s) {
+      <div class="mr" role="img" [attr.aria-label]="aria()" [title]="aria()">
+        <div class="track">
+          @for (z of s.zones; track z.cls) { <span class="zone" [class]="'zone ' + z.cls" [style.left.%]="z.from" [style.width.%]="z.to - z.from"></span> }
+        </div>
+        @if (s.base !== null) { <span class="tick" [style.left.%]="s.base"></span> }
+        @if (s.target !== null) { <span class="tick tgt" [style.left.%]="s.target"></span> }
+        @if (s.prev !== null) { <span class="mark prev" [style.left.%]="s.prev"></span> }
+        @if (s.now !== null) { <span class="mark this" [class]="'mark this ' + status()" [style.left.%]="s.now"></span> }
+      </div>
+    }
+  `,
+  styles: `
+    :host { display: block; }
+    .mr { position: relative; width: 100%; height: 16px; }
+    .track { position: absolute; left: 0; right: 0; top: 5px; height: 6px; border-radius: 999px; background: var(--surface-2);
+             box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+    .zone { position: absolute; top: 0; bottom: 0; }
+    .zone.worse { background: color-mix(in srgb, var(--bad) 22%, transparent); }
+    .zone.core { background: linear-gradient(90deg, color-mix(in srgb, var(--bad) 14%, transparent), color-mix(in srgb, var(--good) 22%, transparent)); }
+    .zone.beyond { background: color-mix(in srgb, var(--good) 30%, transparent); }
+    .tick { position: absolute; top: 1px; width: 2px; height: 14px; margin-left: -1px; background: var(--text-3); border-radius: 1px; }
+    .tick.tgt { background: var(--accent-strong); }
+    .mark { position: absolute; top: 8px; border-radius: 50%; box-sizing: border-box; }
+    .mark.prev { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border: 2px solid var(--text-3); background: var(--surface-solid); }
+    .mark.this { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--chart-1); border: 1.5px solid var(--surface-solid); box-shadow: 0 0 0 1px var(--border-strong); }
+    .mark.this.on { background: var(--good); } .mark.this.off { background: var(--bad); }
+  `,
+})
+export class MiniRange {
+  value = input<number | null>(null);
+  previous = input<number | null>(null);
+  baseline = input<number | null>(null);
+  target = input<number | null>(null);
+  better = input<string>('none');
+  unit = input<string>('');
+  status = input<string>('none');
+  /** Shared by every cell of a row; null = this cell's own values. */
+  domain = input<RangeDomain | null>(null);
+
+  scale = computed(() => {
+    const [now, prev, b, tg] = [this.value(), this.previous(), this.baseline(), this.target()];
+    if (!isNum(now) && !isNum(prev)) return null; // nothing to mark: no bar
+    const d = this.domain() ?? rangeDomain([now, prev, b, tg]);
+    if (!d || d.max === d.min) return null;
+    const rev = this.better() === 'lower';
+    const pos = (v: number) => Math.max(0, Math.min(100, ((rev ? d.max - v : v - d.min) / (d.max - d.min)) * 100));
+    const zones: { cls: string; from: number; to: number }[] = [];
+    if (isNum(tg) && this.better() !== 'none') {
+      const tp = pos(tg), bp = isNum(b) ? pos(b) : null;
+      if (bp !== null && bp < tp) zones.push({ cls: 'worse', from: 0, to: bp }, { cls: 'core', from: bp, to: tp });
+      else zones.push({ cls: 'worse', from: 0, to: tp });
+      zones.push({ cls: 'beyond', from: tp, to: 100 });
+    }
+    return { zones, base: isNum(b) && b !== tg ? pos(b) : null, target: isNum(tg) ? pos(tg) : null,
+      now: isNum(now) ? pos(now) : null, prev: isNum(prev) ? pos(prev) : null };
+  });
+
+  aria = computed(() => {
+    const t = (v: number | null) => kpiText(v, this.unit());
+    const parts = [`This week ${t(this.value())}`, `last week ${t(this.previous())}`];
+    if (isNum(this.baseline())) parts.push(`baseline ${t(this.baseline())}`);
+    if (isNum(this.target())) parts.push(`target ${t(this.target())}`);
+    return parts.join(' · ');
+  });
+}
+
 // ── File drop zone ────────────────────────────────────────────────────────────
 
 export const ACCEPT = ['.xls', '.xlsx', '.csv'];

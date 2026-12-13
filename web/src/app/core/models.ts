@@ -66,7 +66,8 @@ export interface TrendSeries { code: string; group: KpiGroupKey; name: string; u
 export interface Trends { hospital: HospitalRef | null; kpis: TrendSeries[]; weeks: { id: string; title: string; weekStart: string; values: Record<string, number | null>; }[]; }
 
 export interface GroupCell { weekId: string | null; value: number | null; previous: number | null; change: number | null; direction: 'better' | 'worse' | 'same' | null;
-  status: 'on' | 'off' | 'none' | 'nodata'; basis: number | null; }
+  status: 'on' | 'off' | 'none' | 'nodata'; basis: number | null;
+  /** The baseline and target that apply: the hospital's own, else the group's. */ baseline: number | null; target: number | null; }
 export interface GroupRow { code: string; group: KpiGroupKey; name: string; unit: Unit; better: Better; target: number | null;
   hospitals: Record<string, GroupCell>; total: GroupCell; best: string | null; worst: string | null; method: string; source: string; }
 export interface GroupOverview { weekStart: string | null; weekEnd: string | null; weekStarts: string[];

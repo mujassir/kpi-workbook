@@ -536,8 +536,9 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                 var v = m?.Kpis.GetValueOrDefault(d.Code);
                 var p = m is null ? null : prev[h.Id]?.Kpis.GetValueOrDefault(d.Code);
                 double? change = v is { } a && p is { } b ? a - b : null;
-                cells[h.Slug] = new KpiGroupCell(m?.Week.Id, v, p, change, Direction(d.Better, change), StatusOf(d, v, hospitalTargets[h.Id].GetValueOrDefault(d.Code).Target),
-                    Basis(d, m?.Aggs.GetValueOrDefault(d.Code)));
+                var (hb, ht) = hospitalTargets[h.Id].GetValueOrDefault(d.Code);
+                cells[h.Slug] = new KpiGroupCell(m?.Week.Id, v, p, change, Direction(d.Better, change), StatusOf(d, v, ht),
+                    Basis(d, m?.Aggs.GetValueOrDefault(d.Code)), hb, ht);
             }
             var totalAgg = KpiAgg.Combine(d.Agg, hospitals.Select(h => mine[h.Id]?.Aggs.GetValueOrDefault(d.Code)));
             var prevAgg = KpiAgg.Combine(d.Agg, hospitals.Where(h => mine[h.Id] is not null).Select(h => prev[h.Id]?.Aggs.GetValueOrDefault(d.Code)));
@@ -554,7 +555,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                 if (ordered[0].Value.Value != ordered[^1].Value.Value) { best = ordered[0].Key; worst = ordered[^1].Key; }
             }
             return new KpiGroupRow(d.Code, d.Group, d.Name, d.Unit, d.Better, target, cells,
-                new KpiGroupCell(null, tv, pv, tchange, Direction(d.Better, tchange), StatusOf(d, tv, target), Basis(d, totalAgg)), best, worst, d.Method, d.Source);
+                new KpiGroupCell(null, tv, pv, tchange, Direction(d.Better, tchange), StatusOf(d, tv, target), Basis(d, totalAgg),
+                    groupTargets.GetValueOrDefault(d.Code).Baseline, target), best, worst, d.Method, d.Source);
         }).ToList();
         return new KpiGroup(start.ToString("yyyy-MM-dd"), start.AddDays(6).ToString("yyyy-MM-dd"), starts.Select(s => s.ToString("yyyy-MM-dd")).ToList(),
             hospitals.Select(h => new KpiGroupHospital(h.Slug, h.Name, mine[h.Id]?.Week.Id, mine[h.Id]?.Week.Title, mine[h.Id]?.Status)).ToList(), rows);
