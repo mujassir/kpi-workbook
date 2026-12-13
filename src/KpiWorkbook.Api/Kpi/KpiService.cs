@@ -278,7 +278,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
 
     /// <summary>
     /// Which of the four files this is, by its content: admission requests and the Approval Desk by their headers, the cancellation
-    /// form by a DATE heading in column A, the SSI report by its shape (no header; surgery date in column B, Hold / Deleted in column J).
+    /// form by a DATE heading (either layout, see <see cref="ParseCancellations"/>), the SSI report by its shape (no header; surgery date in column B, Hold / Deleted in column J).
     /// </summary>
     public static (string? Kind, int Rows, string? Note, DateTime? WeekStart) Detect(string fileName, Stream content)
     {
@@ -300,8 +300,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                 return (Approvals, ParseApprovals(fileName, sheets).Count, null, null);
         }
         catch (KpiFileException e) { return (null, 0, e.Message, null); }
-        var isForm = sheets.Any(s => s.Rows.Take(15).Any(r => r.Length > 0 && string.Equals(KpiFileReader.Text(r[0]), "DATE", StringComparison.OrdinalIgnoreCase)));
-        if (isForm) return (Cancellations, ParseCancellations(sheets).Count, null, null);
+        if (FindCancellationLayout(sheets) is not null) return (Cancellations, ParseCancellations(sheets).Count, null, null);
         if (SsiSheet(sheets) is not null) return (Ssi, ParseSsi(fileName, sheets).Count, null, null);
         return (null, 0, "Not one of the four files: no admission request, Approval Desk, cancellation-form or SSI report layout found.", null);
     }
@@ -803,6 +802,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                     ("BY DOCTOR", "Cancelled by doctor"), ("SURGEON", "Cancelled by doctor"),
                     ("UNFIT", "Patient condition"), ("NOT FIT", "Patient condition"), ("FEVER", "Patient condition"), ("NOT FASTING", "Patient condition"),
                     ("FINANCIAL", "Financial issue"), ("INSURANCE", "Financial issue"), ("APPROVAL", "Financial issue"),
+                    // Free-text reasons of the "OR Data request" cancellation tab.
+                    ("SICK", "Patient condition"), ("RESPIRATORY", "Patient condition"), ("BLOOD", "Patient condition"), ("RESCHEDULE", "Others"),
                 }.Select((r, i) => new KpiCancellationRule { Id = Guid.NewGuid(), Phrase = r.Phrase, Category = r.Category, SortOrder = i + 1 }));
         }
         await db.SaveChangesAsync(ct);
@@ -1018,16 +1019,59 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         }).ToList();
     }
 
+    /// <summary>Where a cancellation list sits: its sheet, its header row and the column of each header (upper case, spaces collapsed).</summary>
+    private sealed record CancellationLayout(KpiSheet Sheet, int HeaderRow, bool OrData, Dictionary<string, int> Cols)
+    {
+        /// <summary>The first header that is, or contains every one of, the given words; -1 when none.</summary>
+        public int Col(params string[] words) =>
+            Cols.TryGetValue(words[0], out var exact) && words.Length == 1 ? exact
+            : Cols.Where(c => words.All(w => c.Key.Contains(w, StringComparison.Ordinal))).Select(c => c.Value).DefaultIfEmpty(-1).First();
+    }
+
+    private static string HeaderKey(object? v) => KpiCalculator.Norm(KpiFileReader.Text(v));
+
     /// <summary>
-    /// The hospital cancellation form, read by position as in the workbook: A date, B patient name, C patient ID, D surgeon,
-    /// E procedure, G specify reason, H cancellation reason, I rescheduled. Heading rows (above a "DATE" header) are skipped.
+    /// The cancellation list of a file, in either layout: a DATE header in the first 15 rows of a sheet, in any column.
+    /// With FILE NUMBER and a Canceled Reason beside it, the "OR Data request" layout (tab "Source5 (Cancelation Same day)");
+    /// with DATE in column A, the hospital cancellation form. Null when neither is found.
+    /// </summary>
+    private static CancellationLayout? FindCancellationLayout(List<KpiSheet> sheets)
+    {
+        CancellationLayout? form = null;
+        foreach (var sheet in sheets)
+            for (var i = 0; i < Math.Min(15, sheet.Rows.Count); i++)
+            {
+                var row = sheet.Rows[i];
+                var at = Array.FindIndex(row, v => HeaderKey(v) == "DATE");
+                if (at < 0) continue;
+                var cols = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (var c = at; c < row.Length; c++) if (HeaderKey(row[c]) is { Length: > 0 } h) cols.TryAdd(h, c);
+                var layout = new CancellationLayout(sheet, i, false, cols);
+                if (cols.ContainsKey("FILE NUMBER") && layout.Col("CANCEL", "REASON") >= 0) return layout with { OrData = true };
+                if (at == 0) form ??= layout;
+                break;
+            }
+        return form;
+    }
+
+    /// <summary>
+    /// The same-day cancellations of a file, in either of two layouts (found by <see cref="FindCancellationLayout"/>):
+    /// <list type="bullet">
+    /// <item>The hospital cancellation form, read by position as in the workbook: A date, B patient name, C patient ID, D surgeon,
+    /// E procedure, G specify reason, H cancellation reason, I rescheduled. Heading rows (above the DATE header) are skipped.</item>
+    /// <item>The "OR Data request" workbook's cancellation tab, read by header name: DATE, FILE NUMBER (the patient ID; no name),
+    /// SURGEON, SPECIALITY · PROCEDURE CODE, Canceled Reason (free text, categorised by the reason mapping), Status and
+    /// Reschdule Data. Rescheduled is Yes when a reschedule date is given or the status is Done / Rebook, else No.</item>
+    /// </list>
     /// Dates written as text are read with <paramref name="dateFormat"/> (dmy or mdy); the note says when one is ambiguous or fits only the other format.
     /// </summary>
     public static List<KpiCancellationRow> ParseCancellations(List<KpiSheet> sheets, string dateFormat = KpiDateFormat.DayFirst)
     {
-        var sheet = sheets.FirstOrDefault(s => s.Rows.Any(r => r.Length >= 2 && KpiFileReader.Text(r[1]) is not null)) ?? sheets.First();
+        var layout = FindCancellationLayout(sheets);
+        if (layout is { OrData: true }) return ParseOrDataCancellations(layout, dateFormat);
+        var sheet = layout?.Sheet ?? sheets.FirstOrDefault(s => s.Rows.Any(r => r.Length >= 2 && KpiFileReader.Text(r[1]) is not null)) ?? sheets.First();
         var rows = sheet.Rows;
-        var header = rows.Take(15).ToList().FindIndex(r => r.Length > 0 && string.Equals(KpiFileReader.Text(r[0]), "DATE", StringComparison.OrdinalIgnoreCase));
+        var header = layout?.HeaderRow ?? -1;
         object? At(object?[] r, int col) => col < r.Length ? r[col] : null;
         return rows.Skip(header + 1)
             .Where(r => KpiFileReader.Text(At(r, 1)) is not null)
@@ -1040,6 +1084,34 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                 PatientName = Cut(KpiFileReader.Text(At(x.r, 1)), 200), PatientId = Cut(KpiFileReader.Text(At(x.r, 2)), 200), Surgeon = Cut(KpiFileReader.Text(At(x.r, 3)), 200),
                 ProcedureName = Cut(KpiFileReader.Text(At(x.r, 4)), 200), SpecifyReason = KpiFileReader.Text(At(x.r, 6)),
                 Reason = Cut(KpiFileReader.Text(At(x.r, 7)), 200), Rescheduled = Cut(KpiFileReader.Text(At(x.r, 8)), 200),
+            }).ToList();
+    }
+
+    /// <summary>The "OR Data request" cancellation tab, by header name. Rows with neither a file number nor a reason (the source note below) are left out.</summary>
+    private static List<KpiCancellationRow> ParseOrDataCancellations(CancellationLayout t, string dateFormat)
+    {
+        var (date, file, surgeon, code, specialty, reason, status, resched) = (t.Col("DATE"), t.Col("FILE NUMBER"), t.Col("SURGEON"), t.Col("PROCEDURE"),
+            t.Col("SPECIAL"), t.Col("CANCEL", "REASON"), t.Col("STATUS"), t.Col("RESCH"));
+        object? At(object?[] r, int col) => col >= 0 && col < r.Length ? r[col] : null;
+        string? T(object?[] r, int col) => Blank(KpiFileReader.Text(At(r, col)));
+        return t.Sheet.Rows.Skip(t.HeaderRow + 1)
+            .Where(r => T(r, file) is not null || T(r, reason) is not null)
+            .Select((r, i) =>
+            {
+                var d = KpiDateFormat.Read(At(r, date), dateFormat);
+                var again = KpiDateFormat.Read(At(r, resched), dateFormat).Date;
+                var st = T(r, status);
+                var rescheduled = again is not null || KpiCalculator.Norm(st) is "DONE" or "REBOOK" or "REBOOKED" or "RESCHEDULED";
+                var note = string.Join(" · ", new[] { st is null ? null : "Status: " + st, again is { } a ? "rescheduled to " + a.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : null }
+                    .Where(x => x is not null));
+                return new KpiCancellationRow
+                {
+                    Id = Guid.NewGuid(), RowNo = i + 1, DateNote = d.Note is "ambiguous" or "other-format" ? d.Note : null,
+                    DateText = Cut(KpiFileReader.Text(At(r, date)), 200), CancelledOn = d.Date,
+                    PatientId = Cut(T(r, file), 200), Surgeon = Cut(T(r, surgeon), 200),
+                    ProcedureName = Cut(string.Join(" · ", new[] { T(r, specialty), T(r, code) }.Where(x => x is not null)) is { Length: > 0 } p ? p : null, 200),
+                    Reason = Cut(T(r, reason), 200), SpecifyReason = note == "" ? null : note, Rescheduled = rescheduled ? "Yes" : "No",
+                };
             }).ToList();
     }
 
