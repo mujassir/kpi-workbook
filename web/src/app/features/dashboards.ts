@@ -7,7 +7,7 @@ import { formatDec } from '../core/decimal';
 import { HospitalStore } from '../core/hospital';
 import {
   ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicRequests, DoctorCount, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
-  KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Room, StatusCount, Trends, TrendSeries,
+  KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Rejection, Room, StatusCount, Trends, TrendSeries, UNCLASSIFIED,
 } from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
@@ -44,7 +44,7 @@ function readTiles(): 'tiles' | 'range' {
   selector: 'v-dashboard',
   imports: [RouterLink, KpiCard, KpiInfo, KpiRange, Spark, Download, ...CHARTS, ...UI],
   template: `
-    <v-page [title]="pageTitle()" [purpose]="purpose()">
+    <v-page [title]="pageTitle()" [purpose]="purpose()" [wide]="view() === 'rejections'">
       <ng-container actions>
         @if (hasTiles()) {
           <div class="seg" role="group" aria-label="KPI view">
@@ -186,7 +186,7 @@ function readTiles(): 'tiles' | 'range' {
                   @if (auth.canAddWeek()) { Upload the SSI report on a <a [routerLink]="['/weeks', r.week.id]">week's details</a> (any week: its cases are matched by surgery date). }</p>
               }
               @if (!r.intraOp.sessionsSet) {
-                <p class="notice">Out-of-hours cases (C12) and OR utilisation (C13) need the hospital's OR rooms and session hours.
+                <p class="notice">OR utilisation (C13) needs the hospital's weekly hour capacity.
                   @if (auth.isAdmin()) { <a routerLink="/settings/hospitals">Set them in Settings → Hospitals</a>. } @else { Ask an administrator to set them. }</p>
               }
               <div class="grid kpis">
@@ -223,33 +223,10 @@ function readTiles(): 'tiles' | 'range' {
               </div>
             }
             @case ('cancellations') {
-              <section class="card">
-                <v-table [rows]="r.booking.cases" [columns]="caseCols" caption="Cancellations" empty="No cancellations file, or no rows in it." />
-              </section>
+              <v-table [rows]="r.booking.cases" [columns]="caseCols" caption="Cancellations" empty="No cancellations file, or no rows in it." />
             }
             @case ('rejections') {
-              <section class="card">
-                <p class="muted">In report order.
-                  @if (r.insurance.reasonsFromReport) { Categories come from the report's rejection reasons sheet where it lists the request; the others from the }
-                  @else { Each category comes from the }
-                  @if (auth.isGroupAdmin()) { <a routerLink="/settings/rules">rejection reason mapping</a> } @else { rejection reason mapping }
-                  in Settings: the first rule whose phrase the Last Remark contains. No match = Unclassified.
-                  {{ categorised(r) }} of {{ r.insurance.rejections }} categorised.</p>
-                <div class="scroll">
-                  <table class="rej">
-                    <thead><tr><th>#</th><th>Approval no</th><th>Date</th><th>Clinic</th><th>Doctor</th><th>Insurance company</th><th>Rejection reason (Last Remark)</th><th>Category</th></tr></thead>
-                    <tbody>
-                      @for (x of r.insurance.rejectionList; track x.approvalNo) {
-                        <tr [class.todo]="x.category === 'Unclassified'">
-                          <td class="num">{{ x.no }}</td><td>{{ x.approvalNo }}</td><td>{{ dmy(x.approvalDate) }}</td><td>{{ x.clinic }}</td><td>{{ x.doctor }}</td>
-                          <td>{{ x.company }}</td><td class="remark">{{ x.remark }}</td>
-                          <td class="cat">{{ x.category }}@if (x.rule) { <span class="from">{{ x.rule === 'report' ? 'from the report' : 'rule: ' + x.rule }}</span> }</td>
-                        </tr>
-                      } @empty { <tr><td colspan="8" class="faint">No rejections this week.</td></tr> }
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+              <v-table [rows]="r.insurance.rejectionList" [columns]="rejCols" caption="Insurance rejections" empty="No rejections this week." />
             }
             @case ('above') {
               <div class="grid two">
@@ -292,13 +269,6 @@ function readTiles(): 'tiles' | 'range' {
     table.cmp .strong { font-weight: 700; }
     table.cmp .better { color: var(--good); font-weight: 600; } table.cmp .worse { color: var(--bad); font-weight: 600; } table.cmp .same { color: var(--text-3); }
     .st { font-size: 12px; font-weight: 600; } .st.on { color: var(--good); } .st.off { color: var(--bad); } .st.none, .st.nodata { color: var(--text-3); }
-    table.rej { width: 100%; border-collapse: collapse; font-size: 13px; }
-    table.rej th, table.rej td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    table.rej th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
-    table.rej tr.todo td { background: var(--warn-soft); }
-    table.rej .remark { min-width: 260px; max-width: 420px; }
-    table.rej .cat { min-width: 140px; font-weight: 600; }
-    table.rej .from { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-3); }
   `,
 })
 export class Dashboard {
@@ -312,6 +282,12 @@ export class Dashboard {
   pageTitle = computed(() => { const h = this.hospitals.current()?.name; return h ? `${h} · ${this.t().title}` : this.t().title; });
   purpose = computed(() => {
     const r = this.store.result.value();
+    if (r && this.view() === 'rejections') {
+      // One line: the week, where the categories come from, and how many found one.
+      const from = r.insurance.reasonsFromReport ? "the report's reasons sheet and reason mapping" : 'the reason mapping';
+      return `${r.week.title} · ${weekLabel(r.week)} · DisApproved approvals in report order · `
+        + `${this.categorised(r)} of ${r.insurance.rejections} categorised by ${from}, the rest Unclassified (red).`;
+    }
     return r ? `${r.week.title} · ${weekLabel(r.week)}. ${this.t().purpose}` : this.t().purpose;
   });
   private cmpMap = computed(() => new Map((this.store.comparison.value()?.kpis ?? []).map(x => [x.code, x])));
@@ -345,7 +321,7 @@ export class Dashboard {
   requestCols = (reached: string): Col<ClinicRequests>[] => [{ key: 'clinic', label: 'Clinic' }, { key: 'requests', label: 'Requests', type: 'num', dp: 0 },
     { key: 'reached', label: reached, type: 'num', dp: 0 }, { key: 'rate', label: 'Rate', type: 'pct', value: pctCol }];
   roomCols: Col<Room>[] = [{ key: 'room', label: 'Room' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
-    { key: 'roomMinutes', label: 'Room minutes', type: 'num', dp: 0 }, { key: 'utilisation', label: 'Utilisation', type: 'pct', value: r => r.utilisation === null ? null : r.utilisation * 100 },
+    { key: 'roomMinutes', label: 'Room minutes', type: 'num', dp: 0 },
     { key: 'firstOnTime', label: 'First cases on time', value: r => `${r.firstOnTime} of ${r.firstCases}` },
     { key: 'meanTurnover', label: 'Mean turnover (min)', type: 'num', dp: 0 }];
   clinicCaseCols: Col<ClinicCases>[] = [{ key: 'clinic', label: 'Clinic' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
@@ -357,6 +333,11 @@ export class Dashboard {
     { key: 'reason', label: 'Reason', sub: r => r.specifyReason }, { key: 'category', label: 'Category', value: r => r.category ?? '—', sub: r => r.rule && r.rule !== 'form' ? 'rule: ' + r.rule : null },
     { key: 'rescheduled', label: 'Rescheduled' },
     { key: 'problem', label: 'Counted', type: 'chip', value: r => r.counted ? (r.problem ?? 'Yes') : (r.problem ?? 'No'), chip: r => r.problem ? (r.counted ? 'warn' : 'bad') : 'good' }];
+  rejCols: Col<Rejection>[] = [{ key: 'no', label: '#', type: 'num', dp: 0 }, { key: 'approvalNo', label: 'Approval no' },
+    { key: 'approvalDate', label: 'Date', value: r => r.approvalDate ? dmy(r.approvalDate) : '—' }, { key: 'clinic', label: 'Clinic' }, { key: 'doctor', label: 'Doctor' },
+    { key: 'company', label: 'Insurance company' }, { key: 'remark', label: 'Rejection reason (Last Remark)', minWidth: '13rem' },
+    { key: 'category', label: 'Category', bad: r => r.category === UNCLASSIFIED,
+      sub: r => r.rule ? (r.rule === 'report' ? 'from the report' : 'rule: ' + r.rule) : null }];
   checkCols: Col<Check>[] = [{ key: 'check', label: 'Check', sub: r => r.hint || null }, { key: 'result', label: 'Result' },
     { key: 'status', label: 'Status', type: 'chip', chip: r => chipKind(r.status) }];
 
@@ -381,15 +362,19 @@ export class Dashboard {
   selector: 'v-trends',
   imports: [...CHARTS, ...UI],
   template: `
-    <v-page [title]="(hospitals.current()?.name ?? '') + ' · Trends'" purpose="Every week of the hospital, oldest first: the weekly value against the baseline and the target. Click a point to open that week.">
-      <ng-container actions>
+    <v-page [title]="(hospitals.current()?.name ?? '') + ' · Trends'" [wide]="true" purpose="Every week of the hospital, oldest first: the weekly value against the baseline and the target. Click a point to open that week.">
+      <div class="trend-bar">
         <div class="seg" role="group" aria-label="KPI group">
           @for (g of groups; track g) { <button type="button" [class.on]="group() === g" (click)="group.set(g)">{{ groupName(g) }}</button> }
         </div>
-      </ng-container>
+        <div class="seg" role="group" aria-label="Time range">
+          @for (r of ranges; track r.months) { <button type="button" [class.on]="months() === r.months" [attr.aria-pressed]="months() === r.months" (click)="months.set(r.months)">{{ r.label }}</button> }
+        </div>
+      </div>
       <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
         @if (res.value(); as t) {
           @if (!t.weeks.length) { <p class="faint">No week yet.</p> }
+          @else if (!weeks(t).length) { <p class="faint">No week in this range.</p> }
           @else {
             <div class="grid two">
               @for (k of shown(t); track k.code) {
@@ -406,6 +391,7 @@ export class Dashboard {
     </v-page>
   `,
   styles: `
+    .trend-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 16px; }
   `,
 })
 export class TrendsPage {
@@ -416,6 +402,18 @@ export class TrendsPage {
   groupName = (g: string) => GROUP_NAMES[g] ?? g;
   res = apiResource<Trends>(() => this.hospitals.slug() ? 'kpi/trends' : null, () => ({ hospital: this.hospitals.slug() }));
   shown = (t: Trends) => t.kpis.filter(k => k.group === this.group());
+  /** Quick ranges, counted back from the hospital's latest week (not today), so older data still shows. 0 = every week. */
+  ranges = [{ months: 1, label: '1M' }, { months: 3, label: '3M' }, { months: 6, label: '6M' }, { months: 12, label: '1Y' }, { months: 0, label: 'All' }];
+  months = signal(0);
+  weeks(t: Trends): Trends['weeks'] {
+    const n = this.months();
+    if (!n || !t.weeks.length) return t.weeks;
+    const last = t.weeks.reduce((a, w) => w.weekStart > a ? w.weekStart : a, t.weeks[0].weekStart);
+    const d = new Date(last + 'T00:00:00Z');
+    d.setUTCMonth(d.getUTCMonth() - n);
+    const cutoff = d.toISOString().slice(0, 10);
+    return t.weeks.filter(w => w.weekStart > cutoff);
+  }
   series(k: TrendSeries): ChartSeries[] {
     const s: ChartSeries[] = [{ name: 'Week', color: 'var(--chart-1)' }];
     if (k.baseline !== null) s.push({ name: 'Baseline', color: 'var(--text-3)' });
@@ -424,12 +422,12 @@ export class TrendsPage {
   }
   rows(t: Trends, k: TrendSeries): BarRow[] {
     const m = k.unit === '%' ? 100 : 1;
-    return t.weeks.map(w => {
+    return this.weeks(t).map(w => {
       const v = w.values[k.code];
       const values: (number | null)[] = [v === null || v === undefined ? null : v * m];
       if (k.baseline !== null) values.push(k.baseline * m);
       if (k.target !== null) values.push(k.target * m);
-      return { key: w.id, label: w.title, values, link: '/dashboards/overview', params: { week: w.id } };
+      return { key: w.id, label: w.title.replace(/^Week\s+/i, ''), values, link: '/dashboards/overview', params: { week: w.id } };
     });
   }
   fmt(k: TrendSeries): (v: number) => string {

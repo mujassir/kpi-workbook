@@ -60,9 +60,9 @@ public static class KpiCatalog
         new("C11", "C", "Booked-duration accuracy", "%", "higher", "rate",
             "Cases whose room time is within ±15% of the reserved duration ÷ cases with a reserved duration", SsiOr + " + " + Adm),
         new("C12", "C", "Out-of-hours cases", "%", "lower", "rate",
-            "Cases entering the room outside the staffed session (before its start, at or after its end, or on a day the ORs are not staffed) ÷ cases with a room-in time; session set per hospital", SsiOr + " + OR sessions (Settings)"),
+            "Not measured: needs the OR session times, which the hospital settings do not hold (they hold the weekly capacity hours)", SsiOr),
         new("C13", "C", "OR utilisation", "%", "higher", "rate",
-            "Room minutes inside the staffed session ÷ staffed minutes (OR rooms × session × working days; set per hospital)", SsiOr + " + OR sessions (Settings)"),
+            "Room minutes (room in → room out, cases with an OR room) ÷ the hospital's weekly capacity hours × 60 (set per hospital)", SsiOr + " + OR capacity (Settings)"),
         new("C14", "C", "Anaesthesia duration", "min", "none", "mean",
             "Mean of (Anaesthesia end − Anaesthesia start) per case from the SSI report, in minutes; ≤ 0 or > 720 left out. N/A when the SSI report has no anaesthesia times (entered on the week only for weeks with no SSI report)", Ssi),
         new("D1", "D", "Admission requests", "count", "none", "count",
@@ -175,7 +175,7 @@ public sealed record KpiBooking(int Cancellations, int CasesPerformed, bool Case
     double? Rate, double? RescheduledRate, double? RateNotRescheduled, double? RateRescheduled, List<KpiReasonCount> Reasons, List<KpiCancellationCase> Cases);
 
 /// <summary>One OR room's week.</summary>
-public sealed record KpiRoom(string Room, int Cases, int RoomMinutes, double? Utilisation, int FirstCases, int FirstOnTime, double? MeanTurnover);
+public sealed record KpiRoom(string Room, int Cases, int RoomMinutes, int FirstCases, int FirstOnTime, double? MeanTurnover);
 /// <param name="Clinic">The list A clinic (admissions file), or the SSI report's specialty.</param>
 public sealed record KpiClinicCases(string Clinic, int Cases, double? MeanRoomMinutes, double? MeanOperationMinutes);
 /// <summary>A9 by clinic or specialty: performed cases by origin.</summary>
@@ -228,7 +228,7 @@ public sealed record KpiSettingsCounts(int ClinicsA, int ClinicsB, int Targets, 
 /// <param name="CancellationCategories">The categories a cancellation can get, in order; one may be the no-show (Unclassified built in).</param>
 public sealed record KpiSettings(string? Hospital, List<string> ClinicsA, List<string> ClinicsB, List<KpiTargetDto> Targets, List<KpiSurgeonDto> Surgeons,
     List<KpiRuleDto> RejectionRules, List<string> RejectionCategories, List<KpiCategoryDto> CancellationCategories, List<KpiRuleDto> CancellationRules);
-public sealed record KpiHospitalDto(Guid Id, string Slug, string Name, List<string> OrRooms, string? SessionStart, string? SessionEnd, List<int> WorkingDays, int Weeks);
+public sealed record KpiHospitalDto(Guid Id, string Slug, string Name, double? CapacityHours, int Weeks);
 
 /// <summary>
 /// One file dropped on New week: its detected kind (admissions, approvals, cancellations, ssi; null = not recognised) and rows.

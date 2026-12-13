@@ -33,13 +33,11 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         return (await db.Hospitals.AsNoTracking().OrderBy(h => h.SortOrder).ToListAsync(ct)).Select(h => Dto(h, counts.GetValueOrDefault(h.Id))).ToArray();
     }
 
-    private static KpiHospitalDto Dto(Hospital h, int weeks) => new(h.Id, h.Slug, h.Name, SplitList(h.OrRooms), h.SessionStart, h.SessionEnd,
-        SplitList(h.WorkingDays).Select(d => int.TryParse(d, out var n) ? n : -1).Where(n => n is >= 0 and <= 6).Distinct().Order().ToList(), weeks);
+    private static KpiHospitalDto Dto(Hospital h, int weeks) => new(h.Id, h.Slug, h.Name, h.CapacityHours, weeks);
 
-    private static List<string> SplitList(string? s) => (s ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
-    /// <summary>Change a hospital's name or its OR sessions (rooms, hours, working days), then recalculate its weeks.</summary>
-    public async Task<KpiHospitalDto> SaveHospitalAsync(string slug, string? name, List<string>? rooms, string? start, string? end, List<int>? days, CancellationToken ct)
+    /// <summary>Change a hospital's name or its OR capacity (weekly capacity hours), then recalculate its weeks.</summary>
+    public async Task<KpiHospitalDto> SaveHospitalAsync(string slug, string? name, double? hours, CancellationToken ct)
     {
         var h = await db.Hospitals.FirstOrDefaultAsync(x => x.Slug == slug, ct) ?? throw AppError.NotFound("The hospital");
         if (name is not null)
@@ -47,19 +45,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100) throw AppError.Invalid("Give the hospital a name (at most 100 characters).");
             h.Name = name.Trim();
         }
-        TimeSpan? Hhmm(string? v, string what)
-        {
-            if (string.IsNullOrWhiteSpace(v)) return null;
-            return TimeSpan.TryParseExact(v.Trim(), @"hh\:mm", CultureInfo.InvariantCulture, out var t) ? t : throw AppError.Invalid($"{what} must be a time (HH:mm).");
-        }
-        var (s, e) = (Hhmm(start, "Session start"), Hhmm(end, "Session end"));
-        if (s is not null && e is not null && e <= s) throw AppError.Invalid("The session must end after it starts.");
-        var roomList = rooms?.Select(r => r?.Trim() ?? "").Where(r => r != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
-        if (roomList.Any(r => r.Contains(',') || r.Length > 50)) throw AppError.Invalid("A room name can have no comma and at most 50 characters.");
-        h.OrRooms = roomList.Count == 0 ? null : string.Join(",", roomList);
-        h.SessionStart = s?.ToString(@"hh\:mm");
-        h.SessionEnd = e?.ToString(@"hh\:mm");
-        h.WorkingDays = string.Join(",", (days ?? []).Where(d => d is >= 0 and <= 6).Distinct().Order());
+        if (hours is { } hh && (double.IsNaN(hh) || hh <= 0 || hh > 16800)) throw AppError.Invalid("The weekly hour capacity must be more than 0 and at most 16,800 hours.");
+        h.CapacityHours = hours is { } v ? Math.Round(v, 2) : null;
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
         await RecalculateHospitalAsync(h.Id, ct);
@@ -396,7 +383,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
 
     /// <summary>
     /// Deletes every week of a hospital: its rows from the files, its results and its uploaded files. The hospital,
-    /// its settings (OR sessions, surgeon roster, target overrides) and its users stay. Returns the number of weeks deleted.
+    /// its settings (OR capacity, surgeon roster, target overrides) and its users stay. Returns the number of weeks deleted.
     /// </summary>
     public async Task<int> DeleteHospitalWeeksAsync(string slug, CancellationToken ct)
     {
@@ -742,7 +729,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         await db.KpiCancellationRules.CountAsync(ct));
 
     /// <summary>
-    /// Delete the chosen settings for the whole group, then recalculate every week. The hospitals, their OR sessions, users
+    /// Delete the chosen settings for the whole group, then recalculate every week. The hospitals, their OR capacity, users
     /// and weeks stay. The group's target rows are kept with no values, so the first-start seeding does not put the
     /// defaults back. Returns what was there before.
     /// </summary>
@@ -913,10 +900,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var surgeons = await db.KpiSurgeons.AsNoTracking().Where(s => s.HospitalId == h.Id).OrderBy(s => s.SortOrder).ToListAsync(ct);
         var rules = await db.KpiRejectionRules.AsNoTracking().OrderBy(r => r.SortOrder).Select(r => new KpiRuleDto(r.Phrase, r.Category)).ToListAsync(ct);
         var (rejCats, cxCats, cxRules) = await MappingAsync(ct);
-        TimeSpan? T(string? v) => TimeSpan.TryParseExact(v ?? "", @"hh\:mm", CultureInfo.InvariantCulture, out var t) ? t : null;
-        var dto = Dto(h, 0);
         return new KpiCalculator.Config(Ref(h), clinics.Where(c => c.List == "A").Select(c => c.Name).ToList(), clinics.Where(c => c.List == "B").Select(c => c.Name).ToList(),
-            surgeons, await TargetsAsync(h.Id, ct), rules, new KpiCalculator.Ops(dto.OrRooms, T(h.SessionStart), T(h.SessionEnd), dto.WorkingDays.ToHashSet()),
+            surgeons, await TargetsAsync(h.Id, ct), rules, new KpiCalculator.Ops(h.CapacityHours),
             rejCats, cxCats, cxRules);
     }
 

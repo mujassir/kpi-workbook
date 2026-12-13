@@ -254,11 +254,11 @@ table.data tr.total td { font-weight: 650; background: var(--surface-2); border-
 .chip.nature-INDIRECT { color: var(--nature-indirect); }
 .chip.nature-OVERHEAD { color: var(--nature-overhead); }
 
-.bar { height: 8px; background: var(--surface-3); border-radius: 999px; overflow: hidden; min-width: 60px; }
-.bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
-.bar.nature-DIRECT > span { background: var(--nature-direct); }
-.bar.nature-INDIRECT > span { background: var(--nature-indirect); }
-.bar.nature-OVERHEAD > span { background: var(--nature-overhead); }
+.share-bar { height: 8px; background: var(--surface-3); border-radius: 999px; overflow: hidden; min-width: 60px; }
+.share-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.share-bar.nature-DIRECT > span { background: var(--nature-direct); }
+.share-bar.nature-INDIRECT > span { background: var(--nature-indirect); }
+.share-bar.nature-OVERHEAD > span { background: var(--nature-overhead); }
 
 /* ── Controls ─────────────────────────────────────────────────────────────────── */
 

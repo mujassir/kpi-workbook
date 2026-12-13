@@ -14,13 +14,8 @@ public class Hospital
     public string Slug { get; set; } = "";
     public string Name { get; set; } = "";
     public int SortOrder { get; set; }
-    /// <summary>The OR rooms counted for utilisation (C13), as the admissions file writes OR Room, comma-separated. Blank = utilisation not calculated.</summary>
-    public string? OrRooms { get; set; }
-    /// <summary>Staffed session of each OR room, "HH:mm".</summary>
-    public string? SessionStart { get; set; }
-    public string? SessionEnd { get; set; }
-    /// <summary>Days the ORs are staffed, 0 = Sunday … 6 = Saturday, comma-separated.</summary>
-    public string? WorkingDays { get; set; }
+    /// <summary>Staffed OR hours a week, all rooms together: the capacity of OR utilisation (C13). Blank = utilisation not calculated.</summary>
+    public double? CapacityHours { get; set; }
 }
 
 /// <summary>One imported week: a title, the reporting week and the three source files.</summary>

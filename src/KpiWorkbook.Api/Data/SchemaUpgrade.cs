@@ -53,6 +53,8 @@ public static class SchemaUpgrade
                 "Id" TEXT NOT NULL CONSTRAINT "PK_KpiCancellationRules" PRIMARY KEY, "Phrase" TEXT NOT NULL, "Category" TEXT NOT NULL, "SortOrder" INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS "IX_KpiCancellationRules_SortOrder" ON "KpiCancellationRules" ("SortOrder");
             """, ct);
+        // OR capacity: the weekly capacity hours replace the room list and the session times (their columns stay, unused).
+        await AddColumn(db, "Hospitals", "CapacityHours", "REAL NULL", ct);
         var newLists = await AddColumn(db, "KpiClinics", "List", "TEXT NOT NULL DEFAULT 'A'", ct);
         await AddColumn(db, "KpiSurgeons", "HospitalId", "TEXT NULL", ct);
         await AddColumn(db, "KpiTargets", "HospitalId", "TEXT NULL", ct);
@@ -70,7 +72,7 @@ public static class SchemaUpgrade
         var have = await db.Hospitals.Select(h => h.Slug).ToListAsync(ct);
         for (var i = 0; i < Hospitals.Length; i++)
             if (!have.Contains(Hospitals[i].Slug))
-                db.Hospitals.Add(new Hospital { Id = Guid.NewGuid(), Slug = Hospitals[i].Slug, Name = Hospitals[i].Name, SortOrder = i + 1, WorkingDays = "0,1,2,3,4" });
+                db.Hospitals.Add(new Hospital { Id = Guid.NewGuid(), Slug = Hospitals[i].Slug, Name = Hospitals[i].Name, SortOrder = i + 1 });
         await db.SaveChangesAsync(ct);
         var first = await db.Hospitals.OrderBy(h => h.SortOrder).Select(h => h.Id).FirstAsync(ct);
 

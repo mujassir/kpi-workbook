@@ -71,7 +71,7 @@ public sealed class ReferenceWeekTests(ITestOutputHelper output)
             Assert.Equal((2, 232), (k["D6"].Numerator, k["D6"].Denominator));
             Assert.DoesNotContain("A1", k.Keys); // removed in spec v1.1
             Assert.Equal("admissions", r.IntraOp.Source); // no SSI report yet: the admissions files
-            Assert.Null(k["C13"].Value);  // needs the hospital's OR sessions
+            Assert.Null(k["C13"].Value);  // needs the hospital's weekly hour capacity
             Assert.Null(k["C14"].Value);  // no SSI report and nothing entered
 
             var cats = r.Insurance.RejectionList.GroupBy(x => x.Category).ToDictionary(g => g.Key, g => g.Count());
@@ -106,10 +106,17 @@ public sealed class ReferenceWeekTests(ITestOutputHelper output)
                 Assert.Equal(r.IntraOp.Cases, r.Booking.CasesPerformed);
             }
 
-            await service.SaveHospitalAsync("al-suwaidi", null, ["OR 1", "OR 2", "OR 3", "OR 4"], "07:00", "15:00", [0, 1, 2, 3, 4], default);
+            // OR capacity: the weekly capacity hours (all rooms together) give C13.
+            var saved = await service.SaveHospitalAsync("al-suwaidi", null, 160, default);
+            Assert.Equal(160, saved.CapacityHours);
+            await Assert.ThrowsAsync<KpiWorkbook.Api.AppError>(() => service.SaveHospitalAsync("al-suwaidi", null, -5, default));
+            await Assert.ThrowsAsync<KpiWorkbook.Api.AppError>(() => service.SaveHospitalAsync("al-suwaidi", null, 0, default));
             r = System.Text.Json.JsonSerializer.Deserialize<KpiWeekResult>(await service.ResultJsonAsync(r.Week.Id, default), KpiService.Json)!;
-            Assert.Equal(4 * 480 * 5, r.IntraOp.StaffedMinutes);
-            Assert.NotNull(r.Kpis.Single(x => x.Code == "C13").Value);
+            Assert.Equal(160 * 60, r.IntraOp.StaffedMinutes);
+            var c13 = r.Kpis.Single(x => x.Code == "C13");
+            Assert.True(c13.Value > 0);
+            Assert.Equal(r.IntraOp.Rooms.Sum(x => x.RoomMinutes) / (160.0 * 60), c13.Value!.Value, 2); // every room's time ÷ the capacity
+            Assert.Null(r.Kpis.Single(x => x.Code == "C12").Value); // not measured without session times
 
             // Comparison (no previous week yet), the group and both workbooks.
             var cmp = await service.ComparisonAsync(r.Week.Id, default);

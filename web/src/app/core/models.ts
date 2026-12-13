@@ -6,7 +6,8 @@ export const GROUP_NAMES: Record<string, string> = { A: 'Headline KPIs', B: 'Dat
 
 export interface HospitalRef { id: string; slug: string; name: string; }
 export interface HospitalDto extends HospitalRef {
-  orRooms: string[]; sessionStart: string | null; sessionEnd: string | null; workingDays: number[]; weeks: number;
+  /** OR capacity: the staffed OR hours a week, all rooms together (C13 OR utilisation). */
+  capacityHours: number | null; weeks: number;
 }
 
 export interface KpiWeekSummary {
@@ -35,7 +36,7 @@ export interface CancellationCase { rowNo: number; date: string | null; patientI
   reason: string | null; specifyReason: string | null; rescheduled: string | null; counted: boolean; problem: string | null;
   /** From the cancellation reason mapping (rows counted in the week); rule = "form" or the matched phrase. */ category: string | null; rule: string | null; }
 export interface Check { check: string; result: string; status: string; hint: string; }
-export interface Room { room: string; cases: number; roomMinutes: number; utilisation: number | null; firstCases: number; firstOnTime: number; meanTurnover: number | null; }
+export interface Room { room: string; cases: number; roomMinutes: number; firstCases: number; firstOnTime: number; meanTurnover: number | null; }
 export interface ClinicCases { clinic: string; cases: number; meanRoomMinutes: number | null; meanOperationMinutes: number | null; }
 export interface OriginCount { clinic: string; cases: number; opd: number; er: number; unknown: number; elective: number | null; }
 /** Entered on the week: the anaesthesia duration, used only when no SSI report covers the week. */

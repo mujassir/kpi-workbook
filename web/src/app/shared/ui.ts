@@ -72,7 +72,7 @@ export class Chip {
     <header class="page-head">
       <div>
         <h1>{{ title() }}</h1>
-        @if (purpose()) { <p class="muted">{{ purpose() }}</p> }
+        @if (purpose()) { <p class="muted" [class.wide]="wide()">{{ purpose() }}</p> }
       </div>
       <div class="actions"><ng-content select="[actions]" /></div>
     </header>
@@ -83,11 +83,14 @@ export class Chip {
            .page-head > div:first-child { flex: 1; min-width: min(100%, 320px); }
            .page-head h1 { font-size: 28px; letter-spacing: -0.03em; margin-bottom: 6px; }
            .page-head p { margin: 0; max-width: 80ch; line-height: 1.55; }
+           .page-head p.wide { max-width: none; }
            .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; }`,
 })
 export class Page {
   title = input.required<string>();
   purpose = input<string | null>(null);
+  /** Let the purpose line run the full width instead of wrapping at 80 characters. */
+  wide = input(false);
 }
 
 // ── Stat tile ────────────────────────────────────────────────────────────────────
@@ -234,7 +237,7 @@ export class Tile {
 
 @Component({
   selector: 'v-bar',
-  template: `<div class="bar" [class]="'bar ' + (nature() ? 'nature-' + nature() : '')" role="img" [attr.aria-label]="share() + '%'"><span [style.width.%]="width()"></span></div>`,
+  template: `<div class="share-bar" [class]="'share-bar ' + (nature() ? 'nature-' + nature() : '')" role="img" [attr.aria-label]="share() + '%'"><span [style.width.%]="width()"></span></div>`,
 })
 export class Bar {
   share = input<string | number | null>(0);

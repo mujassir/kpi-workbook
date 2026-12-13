@@ -46,9 +46,10 @@ public sealed record SsiRow(KpiSsiRow Row, DateTime SourceWeek)
 /// </summary>
 public static class KpiCalculator
 {
-    public const int Version = 3;
+    public const int Version = 5;
 
-    public sealed record Ops(IReadOnlyList<string> Rooms, TimeSpan? SessionStart, TimeSpan? SessionEnd, IReadOnlySet<int> WorkingDays);
+    /// <summary>The hospital's OR capacity: the staffed OR hours a week, all rooms together.</summary>
+    public sealed record Ops(double? CapacityHours);
 
     public sealed record Config(KpiHospitalRef Hospital, IReadOnlyList<string> ClinicsA, IReadOnlyList<string> ClinicsB, IReadOnlyList<KpiSurgeon> Surgeons,
         IReadOnlyDictionary<string, (double? Baseline, double? Target)> Targets, IReadOnlyList<KpiRuleDto> RejectionRules, Ops Ops,
@@ -96,6 +97,7 @@ public static class KpiCalculator
     public static DateTime Sunday(DateTime d) => d.Date.AddDays(-(int)d.DayOfWeek);
 
     public static string Norm(string? s) => s is null ? "" : Regex.Replace(s.Trim(), @"\s+", " ").ToUpperInvariant();
+
 
     /// <summary>"3-OB-GYNE" → "OB-GYNE", "459435-NAME" → "NAME": the Approval Desk number prefix removed.</summary>
     public static string StripPrefix(string? s)
@@ -363,35 +365,18 @@ public static class KpiCalculator
         double? overrun = Ratio(booked.Count(x => x > 1.15), booked.Count), early = Ratio(booked.Count(x => x < 0.85), booked.Count);
         Put("C11", new KpiAgg("rate", within, booked.Count), $"overrun {P(overrun)} · early finish {P(early)}");
 
-        // C12: cases entering the room outside the staffed session.
+        // C12: not measured. Out-of-hours needs the OR session times; the hospital settings hold the weekly capacity hours instead.
         var ops = cfg.Ops;
-        var hoursSet = ops.SessionStart is { } hs && ops.SessionEnd is { } he && he > hs && ops.WorkingDays.Count > 0;
-        var withIn = cases.Where(c => c.RoomIn.HasValue).ToList();
-        bool OutOfHours(Case c) => !ops.WorkingDays.Contains((int)c.RoomIn!.Value.DayOfWeek) || c.RoomIn!.Value.TimeOfDay < ops.SessionStart || c.RoomIn!.Value.TimeOfDay >= ops.SessionEnd;
-        var outOfHours = hoursSet ? withIn.Count(OutOfHours) : 0;
-        Put("C12", new KpiAgg("rate", outOfHours, hoursSet ? withIn.Count : 0),
-            hoursSet ? $"{outOfHours:N0} of {withIn.Count:N0} cases outside {ops.SessionStart:hh\\:mm}–{ops.SessionEnd:hh\\:mm} on working days" : "Set the session hours and working days in Settings → Hospitals");
+        Put("C12", new KpiAgg("rate", 0, 0), "Not measured: needs the OR session times, which the hospital settings do not hold");
 
-        // C13: room minutes inside the staffed session ÷ staffed minutes.
-        var opsRooms = ops.Rooms.Select(Norm).Where(r => r != "").ToHashSet();
-        var sessionsSet = opsRooms.Count > 0 && hoursSet;
-        int? staffed = null;
-        var usedByRoom = new Dictionary<string, double>();
-        if (sessionsSet)
-        {
-            var days = Enumerable.Range(0, 7).Select(i => weekStart.AddDays(i)).Where(d => ops.WorkingDays.Contains((int)d.DayOfWeek)).ToList();
-            var perDay = (ops.SessionEnd!.Value - ops.SessionStart!.Value).TotalMinutes;
-            staffed = (int)Math.Round(opsRooms.Count * perDay * days.Count);
-            foreach (var c in cases.Where(c => opsRooms.Contains(Norm(c.Room)) && c.RoomIn.HasValue && c.RoomOut.HasValue && c.RoomOut > c.RoomIn))
-                foreach (var d in days)
-                {
-                    var (from, to) = (d + ops.SessionStart.Value, d + ops.SessionEnd.Value);
-                    var overlap = (Min(c.RoomOut!.Value, to) - Max(c.RoomIn!.Value, from)).TotalMinutes;
-                    if (overlap > 0) usedByRoom[Norm(c.Room)] = usedByRoom.GetValueOrDefault(Norm(c.Room)) + overlap;
-                }
-        }
-        Put("C13", new KpiAgg("rate", usedByRoom.Values.Sum(), staffed ?? 0),
-            sessionsSet ? $"{usedByRoom.Values.Sum():N0} of {staffed:N0} staffed minutes · {opsRooms.Count} rooms" : "Set the OR rooms and session hours in Settings → Hospitals");
+        // C13: room minutes (room in → room out of every case with a room and both times: the "By OR room" total) ÷ the
+        // hospital's weekly capacity hours.
+        var capacitySet = ops.CapacityHours is > 0;
+        int? staffed = capacitySet ? (int)Math.Round(ops.CapacityHours!.Value * 60) : null;
+        var usedMinutes = cases.Where(c => c.Room != "").Select(c => c.Minutes(c.RoomIn, c.RoomOut)).Where(m => m is > 0 and <= 720).Sum(m => m!.Value);
+        Put("C13", new KpiAgg("rate", capacitySet ? usedMinutes : 0, staffed ?? 0),
+            capacitySet ? $"{usedMinutes:N0} of {staffed:N0} capacity minutes ({ops.CapacityHours:0.##} h a week)"
+                : "Set the weekly hour capacity in Settings → Hospitals");
 
         // C14: from the SSI report's anaesthesia times; for a week with no SSI report, the duration entered on the week.
         var anaesMin = cases.Where(c => c.AnaesthesiaMinutes.HasValue).Select(c => c.AnaesthesiaMinutes!.Value).ToList();
@@ -409,10 +394,9 @@ public static class KpiCalculator
         {
             var key = Norm(g.Key);
             var mins = g.Select(c => c.Minutes(c.RoomIn, c.RoomOut)).Where(m => m is > 0 and <= 720).Sum(m => m!.Value);
-            var perRoom = staffed is { } st && opsRooms.Contains(key) ? usedByRoom.GetValueOrDefault(key) / (st / (double)opsRooms.Count) : (double?)null;
             var firsts = firstCases.Where(c => Norm(c.Room) == key).ToList();
             var turns = turnovers.Where(t => t.Room == key).Select(t => t.Min).ToList();
-            return new KpiRoom(g.Key, g.Count(), (int)Math.Round(mins), perRoom, firsts.Count, firsts.Count(OnTime), Mean(turns));
+            return new KpiRoom(g.Key, g.Count(), (int)Math.Round(mins), firsts.Count, firsts.Count(OnTime), Mean(turns));
         }).OrderBy(r => int.TryParse(r.Room, out var n) ? n : int.MaxValue).ThenBy(r => r.Room).ToList();
         var caseClinics = cases.GroupBy(c => c.Clinic).Select(g =>
         {
@@ -610,8 +594,8 @@ public static class KpiCalculator
                 {
                     "typed" => $"{week.ElectiveCasesPerformed:N0} (typed on the week)", "ssi" => $"{cases.Count:N0} (SSI report)", _ => $"{cases.Count:N0} (admissions file: no SSI report)",
                 }, "INFO", "Type a number on the week only to override the count."),
-            new("OR sessions for out-of-hours (C12) and utilisation (C13)", sessionsSet ? $"{opsRooms.Count} rooms · {ops.SessionStart:hh\\:mm}–{ops.SessionEnd:hh\\:mm}" : hoursSet ? "hours set, no rooms" : "not set",
-                sessionsSet ? "OK" : "LOOK", "Set the OR rooms and session hours in Settings → Hospitals."),
+            new("OR capacity for utilisation (C13)", capacitySet ? $"{ops.CapacityHours:0.##} h a week" : "not set",
+                capacitySet ? "OK" : "LOOK", "Set the weekly hour capacity in Settings → Hospitals."),
             source == "ssi"
                 ? new("Cases with anaesthesia start and end (C14)", $"{anaesMin.Count:N0} of {cases.Count:N0}", anaesMin.Count == 0 ? "LOOK" : "OK",
                     "From the SSI report. With none, C14 is N/A (spec v1.1: no other source).")
@@ -629,7 +613,7 @@ public static class KpiCalculator
             new KpiInsurance(statuses, decided, byClinicAppr, byDoctor, reasons, rejections.Count, dupRejections, fromReport, rejections),
             new KpiBooking(counted, performed, week.ElectiveCasesPerformed is not null, casesSource, yes, noShow, a6, a7,
                 a6 is null ? null : a6 - a6 * (a7 ?? 0), a6 is null ? null : a6 * (a7 ?? 0), cxReasons, cxCases),
-            new KpiIntraOp(source, cases.Count, cases.Count(c => c.RoomIn.HasValue && c.RoomOut.HasValue), rooms, caseClinics, overrun, early, staffed, sessionsSet,
+            new KpiIntraOp(source, cases.Count, cases.Count(c => c.RoomIn.HasValue && c.RoomOut.HasValue), rooms, caseClinics, overrun, early, staffed, capacitySet,
                 matched, opdCases, erCases, originUnknown, origins),
             entries, cfg.ClinicsA.ToList(), checks, rejAll, cxAll);
     }
@@ -683,8 +667,6 @@ public static class KpiCalculator
             new KpiWeekEntries(null, null), cfg.ClinicsA.ToList(), checks, rejAll, cxAll);
     }
 
-    private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
-    private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
 
     public static KpiWeekSummary Summary(KpiWeek w, KpiHospitalRef hospital, string status, Dictionary<string, double?> kpis) =>
         new(w.Id, hospital, w.Title, D(w.WeekStart), D(w.WeekStart.AddDays(6)), w.WeekStartFixed, w.ElectiveCasesPerformed,

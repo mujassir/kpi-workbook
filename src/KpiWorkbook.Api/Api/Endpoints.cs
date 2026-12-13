@@ -17,7 +17,7 @@ public static class Endpoints
         List<string>? RejectionCategories = null, List<KpiCategoryDto>? CancellationCategories = null, List<KpiRuleDto>? CancellationRules = null);
     /// <summary>Which settings to delete (Hospitals page): each true one is cleared for the whole group.</summary>
     public sealed record SettingsClear(bool Clinics, bool Targets, bool RejectionRules, bool Surgeons, bool CancellationRules = false);
-    public sealed record HospitalUpdate(string? Name, List<string>? OrRooms, string? SessionStart, string? SessionEnd, List<int>? WorkingDays);
+    public sealed record HospitalUpdate(string? Name, double? CapacityHours);
     /// <summary>The signed-in user. Hospital: their hospital's slug; null = the group.</summary>
     public sealed record Me(string UserName, string DisplayName, string Role, string? Hospital);
 
@@ -76,7 +76,7 @@ public static class Endpoints
         });
 
         // ── Hospitals: a group user reads every one, a hospital user their own. The group admin changes any; a hospital admin
-        //    their own OR sessions (not its name). ──
+        //    their own OR capacity (not its name). ──
         api.MapGet("/hospitals", async (ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
         {
             var a = Access.Of(user);
@@ -86,7 +86,7 @@ public static class Endpoints
         {
             var a = Access.Of(user);
             a.CheckHospitalSettings(slug);
-            return s.SaveHospitalAsync(slug, a.IsGroupAdmin ? body.Name : null, body.OrRooms, body.SessionStart, body.SessionEnd, body.WorkingDays, ct);
+            return s.SaveHospitalAsync(slug, a.IsGroupAdmin ? body.Name : null, body.CapacityHours, ct);
         }).RequireAuthorization();
 
         // Every week of a hospital, with its patient rows and uploaded files: whoever may delete its weeks (an admin of it).

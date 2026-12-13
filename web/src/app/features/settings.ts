@@ -901,7 +901,7 @@ export class UsersPage {
   roleHint(f: UserForm): string {
     const where = f.hospital ? this.hospitals.list.value()?.find(h => h.slug === f.hospital)?.name ?? 'the hospital' : 'every hospital';
     switch (f.role) {
-      case 'admin': return f.hospital ? `All weeks of ${where}, and its OR sessions, roster and target overrides.` : 'Everything: every hospital, all Settings and users.';
+      case 'admin': return f.hospital ? `All weeks of ${where}, and its OR capacity, roster and target overrides.` : 'Everything: every hospital, all Settings and users.';
       case 'editor': return `Adds weeks to ${where} and changes the weeks they added.`;
       default: return `Reads the dashboards of ${where}; changes nothing.`;
     }
@@ -953,15 +953,14 @@ export class UsersPage {
 
 const ROLE_ORDER: Record<Role, number> = { admin: 0, editor: 1, viewer: 2 };
 
-interface HospitalForm { slug: string; name: string; rooms: string; start: string; end: string; days: boolean[]; }
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+interface HospitalForm { slug: string; name: string; hours: number | null; }
 
-/** The three hospitals: their names and OR sessions (rooms × session hours × working days = the staffed time of C13 OR utilisation). */
+/** The three hospitals: their names and OR capacity (the weekly capacity hours are the denominator of C13 OR utilisation). */
 @Component({
   selector: 'v-settings-hospitals',
   imports: [FormsModule, ...UI],
   template: `
-    <v-page title="Hospitals" purpose="Each hospital has its own weeks and dashboards; the KPIs and their rules are the same for all. The OR sessions here give OR utilisation (C13).">
+    <v-page title="Hospitals" purpose="Each hospital has its own weeks and dashboards; the KPIs and their rules are the same for all. The OR capacity here gives OR utilisation (C13).">
       @if (auth.isGroupAdmin()) {
         <ng-container actions><button class="btn danger" type="button" (click)="openClear()" [disabled]="busy()">Delete settings…</button></ng-container>
       }
@@ -971,7 +970,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
             <h2 id="clear-title">Delete settings</h2>
             <p>Deletes the settings you tick, for <strong>every hospital</strong>: the clinic lists and the rejection mapping are shared by all,
               and baselines, targets and rosters are cleared for the group and each hospital. Every week is then recalculated with what is left.</p>
-            <p class="keep">Nothing else changes: the hospitals, their names and OR sessions, the users and the uploaded weeks all stay.
+            <p class="keep">Nothing else changes: the hospitals, their names and OR capacity, the users and the uploaded weeks all stay.
               You can enter the settings again on their pages, or load them from a WDS workbook on the Import page. This cannot be undone.</p>
 
             <fieldset>
@@ -1009,20 +1008,12 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
               <form (submit)="save($event, f)">
                 <h2>{{ f.name || f.slug }} <span class="faint">· {{ weeks(f.slug) }} week(s)</span></h2>
                 <div class="fields">
-                  <label>Name <input [name]="f.slug + '-n'" [(ngModel)]="f.name" maxlength="100" required [disabled]="!auth.isGroupAdmin()"
+                  <label class="wide">Name <input [name]="f.slug + '-n'" [(ngModel)]="f.name" maxlength="100" required [disabled]="!auth.isGroupAdmin()"
                     [title]="auth.isGroupAdmin() ? '' : 'Only a group admin can rename a hospital'" /></label>
-                  <label class="wide">OR rooms <input [name]="f.slug + '-r'" [(ngModel)]="f.rooms" placeholder="e.g. OR 1, OR 2, OR 3, OR 4" />
-                    <span class="faint">Separated by commas, as the admissions file names them (Room Name). Rooms not listed still count in every other KPI.</span></label>
-                  <label>Session start <input type="time" [name]="f.slug + '-s'" [(ngModel)]="f.start" /></label>
-                  <label>Session end <input type="time" [name]="f.slug + '-e'" [(ngModel)]="f.end" /></label>
+                  <label>Weekly hour capacity <input type="number" [name]="f.slug + '-h'" [(ngModel)]="f.hours" min="1" max="16800" step="0.5" placeholder="e.g. 200" />
+                    <span class="faint">Staffed OR hours a week, all rooms together.</span></label>
                 </div>
-                <fieldset class="days">
-                  <legend>Working days</legend>
-                  @for (d of DAYS; track d; let i = $index) {
-                    <label><input type="checkbox" [name]="f.slug + '-d' + i" [(ngModel)]="f.days[i]" /> {{ d }}</label>
-                  }
-                </fieldset>
-                <p class="faint">Staffed time per week: {{ staffed(f) }}</p>
+                <p class="faint">{{ capacity(f) }}</p>
                 <div class="row">
                   <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save ' + (f.name || 'hospital') }}</button>
                   @if (auth.isAdmin() && weeks(f.slug)) {
@@ -1039,14 +1030,11 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   styles: `
     form { display: grid; gap: 12px; justify-items: start; }
     form h2 { margin: 0; }
-    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; width: 100%; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; width: 100%; align-items: start; }
     .fields label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
     .fields label span { font-weight: 400; font-size: 12px; }
     .fields .wide { grid-column: 1 / -1; }
     .fields input { width: 100%; box-sizing: border-box; }
-    .days { display: flex; gap: 12px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; margin: 0; }
-    .days legend { font-size: 13px; font-weight: 600; padding: 0 4px; color: var(--text-2); }
-    .days label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
     form > p { margin: 0; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; }
     .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
@@ -1085,7 +1073,6 @@ export class HospitalsPage {
   auth = inject(Auth);
   store = inject(HospitalStore);
   private weeksStore = inject(WeekStore);
-  DAYS = DAYS;
   forms: HospitalForm[] = [];
   busy = signal(false);
   error = signal<string | null>(null);
@@ -1097,17 +1084,14 @@ export class HospitalsPage {
   }
 
   private form(h: HospitalDto): HospitalForm {
-    return { slug: h.slug, name: h.name, rooms: h.orRooms.join(', '), start: h.sessionStart ?? '', end: h.sessionEnd ?? '', days: DAYS.map((_, i) => h.workingDays.includes(i)) };
+    return { slug: h.slug, name: h.name, hours: h.capacityHours };
   }
   weeks(slug: string): number { return this.store.list.value()?.find(h => h.slug === slug)?.weeks ?? 0; }
-  private rooms(f: HospitalForm): string[] { return f.rooms.split(',').map(r => r.trim()).filter(Boolean); }
-  staffed(f: HospitalForm): string {
-    const rooms = this.rooms(f).length, days = f.days.filter(Boolean).length;
-    if (!rooms || !f.start || !f.end || !days) return 'not set — OR utilisation shows no data.';
-    const [sh, sm] = f.start.split(':').map(Number), [eh, em] = f.end.split(':').map(Number);
-    const mins = (eh * 60 + em) - (sh * 60 + sm);
-    if (mins <= 0) return 'the session must end after it starts.';
-    return `${rooms} room(s) × ${formatHours(mins)} × ${days} day(s) = ${(rooms * mins * days).toLocaleString()} minutes`;
+  /** What OR utilisation (C13) will divide by. */
+  capacity(f: HospitalForm): string {
+    const h = f.hours;
+    if (!h || h <= 0) return 'Weekly hour capacity not set: OR utilisation (C13) shows no data.';
+    return `OR utilisation (C13) = room time ÷ ${h.toLocaleString()} h (${(h * 60).toLocaleString()} minutes) a week.`;
   }
 
   // ── Delete settings (group admin): pick what to clear for every hospital, type DELETE, then every week is recalculated ──
@@ -1173,8 +1157,7 @@ export class HospitalsPage {
     this.busy.set(true); this.error.set(null); this.notice.set(null);
     try {
       const h = await firstValueFrom(this.api.put<HospitalDto>(`hospitals/${f.slug}`, {
-        name: f.name, orRooms: this.rooms(f), sessionStart: f.start || null, sessionEnd: f.end || null,
-        workingDays: f.days.map((on, i) => on ? i : -1).filter(i => i >= 0),
+        name: f.name, capacityHours: f.hours ?? null,
       }));
       this.notice.set(`Saved ${h.name}. Its weeks were recalculated.`);
       this.store.refresh(); this.weeksStore.refresh();
@@ -1188,7 +1171,7 @@ export class HospitalsPage {
     if (!await this.ask.ask({
       title: `Delete all ${n} week(s) of ${name}?`,
       message: `Every week of ${name} is deleted: its uploaded files, patient rows and results, so its dashboards, trends and data checks become empty. `
-        + `${name} itself, its OR sessions, surgeon roster, target overrides and users stay. This cannot be undone.`,
+        + `${name} itself, its OR capacity, surgeon roster, target overrides and users stay. This cannot be undone.`,
       ok: 'Delete all weeks', danger: true, typeToConfirm: name,
     })) return;
     this.busy.set(true); this.error.set(null); this.notice.set(null);
@@ -1224,4 +1207,3 @@ const CLEAR_OPTIONS: { key: ClearKey; title: string; what: string; then: string 
     then: 'No KPI value changes. Doctor rankings and lists show names as the HIS files spell them, and the "not on the surgeon roster" check lists every OPD doctor.' },
 ];
 
-function formatHours(mins: number): string { const h = Math.floor(mins / 60), m = mins % 60; return m ? `${h} h ${m} min` : `${h} h`; }

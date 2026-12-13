@@ -8,7 +8,7 @@ namespace KpiWorkbook.Api.Auth;
 /// <list type="bullet">
 /// <item>Group admin: everything.</item>
 /// <item>Group viewer: every hospital and the group overview; changes nothing.</item>
-/// <item>Hospital admin: their hospital's weeks, and its own settings (OR sessions, roster, target overrides).</item>
+/// <item>Hospital admin: their hospital's weeks, and its own settings (OR capacity, roster, target overrides).</item>
 /// <item>Hospital editor: adds weeks to their hospital and changes the weeks they added.</item>
 /// <item>Hospital viewer: their hospital; changes nothing.</item>
 /// </list>
@@ -71,7 +71,7 @@ public sealed record Access(string UserName, string Role, string? Hospital)
         if (!IsAdmin) throw AppError.Forbidden("Only an admin can delete a week.");
     }
 
-    /// <summary>A hospital's own settings (OR sessions, surgeon roster, target overrides): the group admin, or that hospital's admin.</summary>
+    /// <summary>A hospital's own settings (OR capacity, surgeon roster, target overrides): the group admin, or that hospital's admin.</summary>
     public void CheckHospitalSettings(string? hospital)
     {
         if (IsGroupAdmin) return;

@@ -326,10 +326,10 @@ public static class KpiExcelExport
         var row = Title(ws, r, "Intra-op — theatre time and on-time starts" + (io.Source == "ssi" ? " (SSI report)" : io.Source == "admissions" ? " (admissions file: no SSI report)" : ""));
         row = Cards(ws, row, r, "KPIs", r.Kpis.Where(k => k.Group == "C").Select(k => k.Code).ToArray());
         row = Table(ws, row, 1, "By OR room",
-            [new("Room", null, 20), new("Cases", Int, 8), new("Room minutes", Int, 12), new("Utilisation", Pct, 12, Bar: true), new("First cases", Int, 10),
+            [new("Room", null, 20), new("Cases", Int, 8), new("Room minutes", Int, 12), new("First cases", Int, 10),
              new("First on time", Int, 12), new("Mean turnover (min)", "0", 14)],
-            io.Rooms.Select(x => new object?[] { x.Room, x.Cases, x.RoomMinutes, x.Utilisation, x.FirstCases, x.FirstOnTime, x.MeanTurnover }),
-            io.SessionsSet ? $"Staffed minutes this week: {io.StaffedMinutes:#,##0}." : "Set the OR rooms and session times of the hospital (Settings → Hospitals) to get utilisation.");
+            io.Rooms.Select(x => new object?[] { x.Room, x.Cases, x.RoomMinutes, x.FirstCases, x.FirstOnTime, x.MeanTurnover }),
+            io.SessionsSet ? $"Capacity this week: {io.StaffedMinutes:#,##0} minutes." : "Set the hospital's weekly hour capacity (Settings → Hospitals) to get utilisation.");
         row = Table(ws, row, 1, io.Source == "ssi" ? "By specialty" : "By clinic",
             [new("Clinic", null, 34), new("Cases", Int, 8), new("Mean room time (min)", "0", 14), new("Mean operation (min)", "0", 14)],
             io.Clinics.Select(x => new object?[] { x.Clinic, x.Cases, x.MeanRoomMinutes, x.MeanOperationMinutes }));

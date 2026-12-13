@@ -1,5 +1,5 @@
 import { afterNextRender, Component, DestroyRef, ElementRef, computed, inject, input, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { formatDec, formatMoney } from '../core/decimal';
 
 /*
@@ -132,8 +132,9 @@ export class HBars {
   describe(r: BarRow): string { return `${r.label}: ` + this.series().map((s, i) => `${s.name} ${this.format()(r.values[i] ?? 0)}`).join(', ') + (r.note ? `, ${r.note}` : ''); }
   show(e: Event, r: BarRow): void {
     this.tip.set({ ...tipAt(this.host.nativeElement, e), title: r.note ? `${r.label} · ${r.note}` : r.label,
-      rows: this.series().map((s, i) => ({ name: s.name, value: this.format()(r.values[i] ?? 0), color: s.color })) });
+      rows: this.series().map((s, i) => ({ name: s.name, value: this.val(r.values[i]), color: s.color })) });
   }
+  private val(v: number | null | undefined): string { return v === null || v === undefined ? '—' : this.format()(v); }
 }
 
 export interface DivergingRow { key: string; label: string; value: number; }
@@ -448,16 +449,27 @@ export class Columns {
                     [class.c-zero]="t === 0" />
             }
             @for (line of lines(); track line.name) {
-              <polyline class="c-poly" [attr.points]="line.points" [attr.stroke]="line.color" fill="none"
-                        stroke-linecap="round" stroke-linejoin="round" shape-rendering="geometricPrecision" />
+              @for (seg of line.segments; track $index) {
+                <polyline class="c-poly" [attr.points]="seg" [attr.stroke]="line.color" fill="none"
+                          stroke-linecap="round" stroke-linejoin="round" shape-rendering="geometricPrecision" />
+              }
+              @if (!dots()) { @for (p of line.singles; track $index) { <circle class="c-lone" [attr.cx]="p.x" [attr.cy]="p.y" r="2.5" [attr.fill]="line.color" /> } }
             }
             @for (r of laid(); track r.key; let i = $index) {
               <g tabindex="0" [attr.aria-label]="describe(rows()[i])" [class.c-active-pts]="r.key === activeKey()"
-                 (pointermove)="show($event, rows()[i])" (pointerleave)="tip.set(null)"
-                 (focus)="show($event, rows()[i])" (blur)="tip.set(null)">
-                @for (pt of r.pts; track $index) {
-                  <circle class="c-dot" [attr.cx]="r.x" [attr.cy]="pt.y"
-                          [attr.r]="r.key === activeKey() ? 5 : 3.5" [attr.fill]="pt.color" />
+                 [class.c-link]="!!rows()[i].link" [attr.role]="rows()[i].link ? 'link' : null"
+                 (pointermove)="show($event, rows()[i]); hover.set(r.key)" (pointerleave)="tip.set(null); hover.set(null)"
+                 (focus)="show($event, rows()[i]); hover.set(r.key)" (blur)="tip.set(null); hover.set(null)"
+                 (click)="open(rows()[i])" (keydown.enter)="open(rows()[i])">
+                <rect class="c-hit" [attr.x]="r.bandX" y="0" [attr.width]="r.bandW" [attr.height]="size().h" />
+                @if (r.key === hover()) { <line class="c-hover-line" [attr.x1]="r.x" [attr.x2]="r.x" y1="0" [attr.y2]="size().h" /> }
+                @if (dots() || r.key === hover() || r.key === activeKey()) {
+                  @for (pt of r.pts; track $index) {
+                    @if (pt.y !== null) {
+                      <circle class="c-dot" [attr.cx]="r.x" [attr.cy]="pt.y"
+                              [attr.r]="r.key === activeKey() || r.key === hover() ? 5 : 3.5" [attr.fill]="pt.color" />
+                    }
+                  }
                 }
               </g>
             }
@@ -465,8 +477,12 @@ export class Columns {
         </div>
         <div></div>
         <div class="c-x">
-          @for (r of rows(); track r.key) {
-            <span class="c-xl" [class.c-xl-active]="r.key === activeKey()" [title]="r.label">{{ r.label }}</span>
+          @for (r of rows(); track r.key; let i = $index) {
+            @if (labelled(i)) {
+              <span class="c-xl" [class.c-xl-active]="r.key === activeKey()" [title]="r.label"
+                    [style.left.%]="pinned(i) ? null : xPct(i)" [class.c-xl-end]="pinned(i)"
+                    [style.max-width.px]="pinned(i) ? labelMax() * 2 : labelMax()">{{ r.label }}</span>
+            }
           }
         </div>
       </div>
@@ -488,12 +504,18 @@ export class Columns {
            .c-active-pts .c-dot { stroke: var(--accent); stroke-width: 2; }
            g:focus-visible .c-dot { stroke: var(--focus); stroke-width: 2; }
            g:focus { outline: none; }
-           .c-x { display: flex; padding-top: 6px; }
-           .c-xl { flex: 1 1 0; min-width: 0; text-align: center; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+           .c-hit { fill: transparent; }
+           .c-lone { pointer-events: none; }
+           .c-link { cursor: pointer; }
+           .c-hover-line { stroke: var(--border-strong); stroke-width: 1; shape-rendering: crispEdges; pointer-events: none; }
+           .c-x { position: relative; height: 22px; margin-top: 6px; }
+           .c-xl { position: absolute; top: 0; transform: translateX(-50%); font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+           .c-xl-end { right: 0; transform: none; text-align: right; }
            .c-xl-active { color: var(--accent-strong); font-weight: 600; }`,
 })
 export class Line {
   private host = inject(ElementRef<HTMLElement>);
+  private router = inject(Router);
   private destroyRef = inject(DestroyRef);
   rows = input.required<BarRow[]>();
   series = input.required<ChartSeries[]>();
@@ -502,9 +524,10 @@ export class Line {
   format = input<(v: number) => string>(sar);
   tickFormat = input<(v: number) => string>(tickLabel);
   tip = signal<Tip | null>(null);
+  hover = signal<string | null>(null);
   /** Plot size in CSS pixels — viewBox matches so 1 unit = 1 px and strokes stay sharp. */
   size = signal({ w: 600, h: 200 });
-  private values = computed(() => this.rows().flatMap(r => r.values.map(v => v ?? 0)));
+  private values = computed(() => this.rows().flatMap(r => r.values.filter((v): v is number => v !== null && v !== undefined)));
   private up = computed(() => ticks(Math.max(0, ...this.values())));
   private down = computed(() => Math.min(0, ...this.values()) < 0 ? ticks(-Math.min(0, ...this.values())).map(t => -t).filter(t => t !== 0).reverse() : []);
   grid = computed(() => [...this.down(), ...this.up()]);
@@ -515,7 +538,8 @@ export class Line {
   private xs = computed(() => {
     const n = this.rows().length;
     const w = this.size().w;
-    return n <= 1 ? [w / 2] : this.rows().map((_, i) => (i / (n - 1)) * w);
+    // Each point sits at the centre of its own column, so its label can sit centred under it.
+    return this.rows().map((_, i) => (i + 0.5) * w / Math.max(n, 1));
   });
   active = computed(() => {
     const key = this.activeKey();
@@ -525,19 +549,50 @@ export class Line {
     const n = this.rows().length;
     const w = this.size().w;
     const x = this.xs()[i];
-    const half = n <= 1 ? w / 2 : w / (2 * Math.max(n - 1, 1));
+    const half = w / (2 * Math.max(n, 1));
     const bandX = Math.max(0, x - half);
     const bandW = Math.min(w, x + half) - bandX;
     return { x, bandX, bandW };
   });
-  laid = computed(() => this.rows().map((r, i) => ({
-    key: r.key, x: this.xs()[i],
-    pts: this.series().map((s, si) => ({ color: s.color, y: this.yAt(r.values[si] ?? 0) })),
-  })));
-  lines = computed(() => this.series().map((s, si) => ({
-    name: s.name, color: s.color,
-    points: this.rows().map((r, i) => `${this.xs()[i]},${this.yAt(r.values[si] ?? 0)}`).join(' '),
-  })));
+  /** Dots on every point only while they have room; with many points only the hovered or active one gets them. */
+  dots = computed(() => this.size().w / Math.max(this.rows().length, 1) >= 16);
+  laid = computed(() => {
+    const n = this.rows().length, w = this.size().w;
+    const half = w / (2 * Math.max(n, 1));
+    return this.rows().map((r, i) => {
+      const x = this.xs()[i];
+      const bandX = Math.max(0, x - half);
+      return { key: r.key, x, bandX, bandW: Math.min(w, x + half) - bandX,
+        pts: this.series().map((s, si) => ({ color: s.color, y: r.values[si] === null || r.values[si] === undefined ? null : this.yAt(r.values[si]!) })) };
+    });
+  });
+  /** A missing value breaks the line rather than dropping it to zero. */
+  lines = computed(() => this.series().map((s, si) => {
+    const segments: string[] = [];
+    const singles: { x: number; y: number }[] = [];
+    let cur: string[] = [];
+    const end = () => { if (cur.length === 1) { const [x, y] = cur[0].split(',').map(Number); singles.push({ x, y }); } if (cur.length) segments.push(cur.join(' ')); cur = []; };
+    this.rows().forEach((r, i) => {
+      const v = r.values[si];
+      if (v === null || v === undefined) { end(); return; }
+      cur.push(`${this.xs()[i]},${this.yAt(v)}`);
+    });
+    end();
+    return { name: s.name, color: s.color, segments, singles };
+  }));
+  xPct(i: number): number { return (i + 0.5) / Math.max(this.rows().length, 1) * 100; }
+  /** A label may use the width of the columns up to the next label. */
+  labelMax = computed(() => Math.max(24, this.step() * this.size().w / Math.max(this.rows().length, 1) - 6));
+  /** Every step-th label, counted back from the latest so it is always shown, at about 84 px apart. */
+  private step = computed(() => Math.max(1, Math.ceil(this.rows().length * 84 / Math.max(this.size().w, 1))));
+  labelled(i: number): boolean {
+    const back = this.rows().length - 1 - i, k = this.step();
+    // When labels are thinned the latest is right-aligned to stay inside the plot, so the next one back gives it room.
+    return back % k === 0 && (k === 1 || back !== k);
+  }
+  /** The latest label, right-aligned when labels are thinned. */
+  pinned = (i: number) => this.step() > 1 && i === this.rows().length - 1;
+  open(r: BarRow): void { if (r.link) this.router.navigate([r.link], { queryParams: r.params ?? undefined }); }
   aria = computed(() => this.rows().map(r => this.describe(r)).join('; '));
   constructor() {
     afterNextRender(() => {
@@ -552,12 +607,13 @@ export class Line {
     });
   }
   describe(r: BarRow): string {
-    return `${r.label}: ` + this.series().map((s, i) => `${s.name} ${this.format()(r.values[i] ?? 0)}`).join(', ') + (r.note ? `, ${r.note}` : '');
+    return `${r.label}: ` + this.series().map((s, i) => `${s.name} ${this.val(r.values[i])}`).join(', ') + (r.note ? `, ${r.note}` : '');
   }
   show(e: Event, r: BarRow): void {
     this.tip.set({ ...tipAt(this.host.nativeElement, e), title: r.note ? `${r.label} · ${r.note}` : r.label,
-      rows: this.series().map((s, i) => ({ name: s.name, value: this.format()(r.values[i] ?? 0), color: s.color })) });
+      rows: this.series().map((s, i) => ({ name: s.name, value: this.val(r.values[i]), color: s.color })) });
   }
+  private val(v: number | null | undefined): string { return v === null || v === undefined ? '—' : this.format()(v); }
 }
 
 export const CHARTS = [HBars, DivBars, Pie, Columns, Line] as const;
