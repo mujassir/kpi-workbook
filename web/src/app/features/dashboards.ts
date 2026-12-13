@@ -6,14 +6,14 @@ import { Auth } from '../core/auth';
 import { formatDec } from '../core/decimal';
 import { HospitalStore } from '../core/hospital';
 import {
-  ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicRequests, DoctorCount, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
-  KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Rejection, Room, StatusCount, Trends, TrendSeries, UNCLASSIFIED,
+  ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicRequests, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
+  KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Rejection, Room, Trends, TrendSeries, UNCLASSIFIED,
 } from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { BarRow, CHARTS, ChartSeries } from '../shared/charts';
 import { Download } from '../shared/download';
-import { KpiCard, KpiInfo, KpiRange, MiniRange, RangeDomain, Spark, rangeDomain, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
+import { Info, KpiCard, KpiInfo, KpiRange, MiniRange, RangeDomain, Spark, rangeDomain, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
 import { Col, UI } from '../shared/ui';
 
 export type View = 'overview' | 'opd' | 'er' | 'booking' | 'intraop' | 'supporting' | 'cancellations' | 'rejections' | 'above' | 'checks';
@@ -48,7 +48,7 @@ function readGroupShow(): GroupShow {
 /** Every dashboard of the selected hospital and week (the pickers at the top). Which one comes from the route. */
 @Component({
   selector: 'v-dashboard',
-  imports: [RouterLink, KpiCard, KpiInfo, KpiRange, Spark, Download, ...CHARTS, ...UI],
+  imports: [RouterLink, Info, KpiCard, KpiInfo, KpiRange, Spark, Download, ...CHARTS, ...UI],
   template: `
     <v-page [title]="pageTitle()" [purpose]="purpose()" [wide]="view() === 'rejections'">
       <ng-container actions>
@@ -117,33 +117,20 @@ function readGroupShow(): GroupShow {
               </div>
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
-                  <h2>A9 · Elective (OPD) share of performed cases</h2>
-                  <p class="muted">Cases performed this week ({{ r.intraOp.source === 'ssi' ? 'SSI report' : 'admissions file' }}) by {{ r.intraOp.source === 'ssi' ? 'specialty' : 'clinic' }}.
-                    Origin from the matched admission request's Admitted From ER; {{ r.intraOp.originUnknown }} of {{ r.intraOp.cases }} case(s) have no match and are left out.</p>
-                  <v-table [rows]="r.intraOp.origins" [columns]="originCols" caption="Elective share by clinic" />
-                </section>
-                <section class="card">
-                  <h2>B4 · Insurance rejection categories</h2>
-                  <v-table [rows]="r.insurance.reasons" [columns]="reasonCols" caption="Rejection categories" [total]="{ reason: 'Total', count: sum(r.insurance.reasons), share: sum(r.insurance.reasons) ? 1 : null }" />
-                  <p class="faint">{{ r.insurance.reasonsFromReport ? 'Categories from the report\\'s rejection reasons sheet.' : 'Categories from the rejection reason mapping in Settings.' }}
-                    @if (r.insurance.duplicatesRemoved) { {{ r.insurance.duplicatesRemoved }} duplicate approval rows removed. }
-                    <a routerLink="/dashboards/rejections" [queryParams]="{ week: r.week.id }">See every rejection</a></p>
-                  <h2 style="margin-top:14px">Approval status (in scope)</h2>
-                  <v-table [rows]="r.insurance.statuses" [columns]="statusCols" caption="Approval statuses" />
-                </section>
-                <section class="card">
-                  <h2>B3 · Insurance rejection by clinic</h2>
-                  <p class="muted">Clinics with at least one DisApproved, by rejection rate.</p>
-                  <v-hbars [rows]="groupBars(r.insurance.byClinic)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
-                </section>
-                <section class="card">
                   <h2>Insurance rejection by doctor</h2>
                   <p class="muted">Surgeons on the hospital's roster with at least one DisApproved.</p>
                   <v-hbars [rows]="groupBars(r.insurance.byDoctor)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
                 </section>
                 <section class="card">
-                  <h2>B2 · Doctors by OPD admission requests</h2>
-                  <v-table [rows]="r.opd.doctors" [columns]="doctorCols" caption="Doctors by requests" />
+                  <h2>Insurance rejection by clinic</h2>
+                  <p class="muted">Clinics with at least one DisApproved, by rejection rate.</p>
+                  <v-hbars [rows]="groupBars(r.insurance.byClinic)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
+                </section>
+                <section class="card">
+                  <h2>A9 · Elective (OPD) share of performed cases
+                    <v-info label="About this table">Cases performed this week ({{ r.intraOp.source === 'ssi' ? 'SSI report' : 'admissions file' }}) by {{ r.intraOp.source === 'ssi' ? 'specialty' : 'clinic' }}.
+                    Origin from the matched admission request's Admitted From ER; {{ r.intraOp.originUnknown }} of {{ r.intraOp.cases }} case(s) have no match and are left out.</v-info></h2>
+                  <v-table [rows]="r.intraOp.origins" [columns]="originCols" caption="Elective share by clinic" />
                 </section>
                 <section class="card">
                   <h2>OPD requests with an OR reservation, by clinic</h2>
@@ -316,10 +303,6 @@ export class Dashboard {
 
   reasonCols: Col<ReasonCount>[] = [{ key: 'reason', label: 'Reason' }, { key: 'count', label: 'Count', type: 'num', dp: 0 },
     { key: 'share', label: 'Share', type: 'pct', value: r => r.share === null ? null : r.share * 100 }];
-  statusCols: Col<StatusCount>[] = [{ key: 'status', label: 'Status' }, { key: 'count', label: 'Count', type: 'num', dp: 0 },
-    { key: 'share', label: 'Share', type: 'pct', value: r => r.share === null ? null : r.share * 100 }];
-  doctorCols: Col<DoctorCount>[] = [{ key: 'rank', label: 'Rank', type: 'num', dp: 0 }, { key: 'doctor', label: 'Doctor', sub: r => r.clinic },
-    { key: 'requests', label: 'OPD admission requests', type: 'num', dp: 0 }];
   originCols: Col<OriginCount>[] = [{ key: 'clinic', label: 'Clinic / specialty' }, { key: 'cases', label: 'Cases', type: 'num', dp: 0 },
     { key: 'opd', label: 'OPD', type: 'num', dp: 0 }, { key: 'er', label: 'ER', type: 'num', dp: 0 }, { key: 'unknown', label: 'Unknown', type: 'num', dp: 0 },
     { key: 'elective', label: 'Elective', type: 'pct', value: r => r.elective === null ? null : r.elective * 100 }];

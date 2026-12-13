@@ -176,6 +176,60 @@ export class KpiInfo implements OnDestroy {
   }
 }
 
+/** An info button like <v-kpi-info>, whose popup shows the projected content (a section's notes). */
+@Component({
+  selector: 'v-info',
+  imports: [Icon],
+  host: { '(document:click)': 'outside($event)', '(document:keydown.escape)': 'close()', '(window:scroll)': 'close()', '(window:resize)': 'close()' },
+  template: `
+    <button #btn type="button" class="info-btn" [class.on]="open()" (click)="toggle(btn, $event)"
+            [attr.aria-label]="label()" [attr.aria-expanded]="open()"><v-icon name="info" [size]="14" /></button>
+    @if (open()) {
+      <div #pop class="pop" role="dialog" [attr.aria-label]="label()" [style.top.px]="pos().top" [style.left.px]="pos().left" (click)="$event.stopPropagation()">
+        <ng-content />
+      </div>
+    }
+  `,
+  styles: `
+    :host { display: inline-flex; vertical-align: middle; }
+    .info-btn { display: inline-flex; align-items: center; justify-content: center; padding: 2px; border: 0; border-radius: 50%; background: none; color: var(--text-3); cursor: pointer; }
+    .info-btn:hover, .info-btn.on { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pop { position: fixed; z-index: 100; width: min(380px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; box-sizing: border-box;
+           background: var(--surface-raised); border: 1px solid var(--border-strong);
+           border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 12px 14px;
+           font-size: 13px; font-weight: 400; color: var(--text-2); text-align: left; white-space: normal; line-height: 1.45; text-transform: none; letter-spacing: 0; }
+  `,
+})
+export class Info implements OnDestroy {
+  private host = inject(ElementRef<HTMLElement>);
+  label = input('More information');
+  open = signal(false);
+  pos = signal({ top: 0, left: 0 });
+  private popRef = viewChild<ElementRef<HTMLElement>>('pop');
+  /** Lives on the page body while open, as <v-kpi-info> does, so a card or a scroll box cannot clip it. */
+  constructor() { effect(() => { const el = this.popRef()?.nativeElement; if (el && el.parentNode !== document.body) document.body.appendChild(el); }); }
+  close(): void {
+    const el = this.popRef()?.nativeElement;
+    if (el && el.parentNode === document.body) this.host.nativeElement.appendChild(el);
+    this.open.set(false);
+  }
+  ngOnDestroy(): void { this.popRef()?.nativeElement.remove(); }
+  toggle(btn: HTMLElement, e: Event): void {
+    e.stopPropagation();
+    if (this.open()) { this.close(); return; }
+    const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(r.left - 12, window.innerWidth - w - 12));
+    const below = r.bottom + 6, room = window.innerHeight - below;
+    this.pos.set({ top: room > 200 ? below : Math.max(12, r.top - 6 - 160), left });
+    this.open.set(true);
+  }
+  outside(e: Event): void {
+    const t = e.target as Node;
+    if (this.open() && !this.host.nativeElement.contains(t) && !this.popRef()?.nativeElement.contains(t)) this.close();
+  }
+}
+
 // ── KPI card: this week against the previous week, baseline and target ──
 
 @Component({
