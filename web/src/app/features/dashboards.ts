@@ -6,7 +6,7 @@ import { Auth } from '../core/auth';
 import { formatDec } from '../core/decimal';
 import { HospitalStore } from '../core/hospital';
 import {
-  ApprovalGroup, CancellationCase, Check, ClinicCases, ClinicRequests, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
+  CancellationCase, Check, ClinicCases, ClinicRequests, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
   KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Rejection, Room, Trends, TrendSeries, UNCLASSIFIED,
 } from '../core/models';
 import { apiResource } from '../core/resource';
@@ -116,16 +116,6 @@ function readGroupShow(): GroupShow {
                 @for (code of ['A2', 'A3', 'A4', 'A5', 'A9']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
               </div>
               <div class="grid two" style="margin-top:14px">
-                <section class="card">
-                  <h2>Insurance rejection by doctor</h2>
-                  <p class="muted">Surgeons on the hospital's roster with at least one DisApproved.</p>
-                  <v-hbars [rows]="groupBars(r.insurance.byDoctor)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
-                </section>
-                <section class="card">
-                  <h2>Insurance rejection by clinic</h2>
-                  <p class="muted">Clinics with at least one DisApproved, by rejection rate.</p>
-                  <v-hbars [rows]="groupBars(r.insurance.byClinic)" [series]="rejSeries" [format]="pctFmt" [tickFormat]="pctFmt" />
-                </section>
                 <section class="card">
                   <h2>A9 · Elective (OPD) share of performed cases
                     <v-info label="About this table">Cases performed this week ({{ r.intraOp.source === 'ssi' ? 'SSI report' : 'admissions file' }}) by {{ r.intraOp.source === 'ssi' ? 'specialty' : 'clinic' }}.
@@ -288,7 +278,6 @@ export class Dashboard {
   dmy = dmy; kt = kpiText; ct = changeText; arrow = dirArrow; label = weekLabel;
   groupName = (g: string) => GROUP_NAMES[g] ?? g;
   statusWord = (k: KpiValue) => k.status === 'on' ? 'On target' : k.status === 'off' ? 'Off target' : k.status === 'nodata' ? 'No data' : k.better === 'none' ? 'Monitored' : 'No target';
-  pctFmt = (v: number): string => `${formatDec(String(v), 0)}%`;
   pctFmt2 = (v: number): string => `${formatDec(String(v), 1)}%`;
   /** The dashboards with KPI tiles, which offer the Tiles | Range switch. */
   hasTiles = computed(() => TILE_VIEWS.includes(this.view()));
@@ -299,7 +288,6 @@ export class Dashboard {
     try { localStorage.setItem(TILES_KEY, v); } catch { /* storage unavailable */ }
   }
   rateSeries: ChartSeries[] = [{ name: 'Rate', color: 'var(--chart-1)' }];
-  rejSeries: ChartSeries[] = [{ name: 'Rejection rate', color: 'var(--chart-2)' }];
 
   reasonCols: Col<ReasonCount>[] = [{ key: 'reason', label: 'Reason' }, { key: 'count', label: 'Count', type: 'num', dp: 0 },
     { key: 'share', label: 'Share', type: 'pct', value: r => r.share === null ? null : r.share * 100 }];
@@ -334,9 +322,6 @@ export class Dashboard {
   group(r: KpiWeekResult, g: string): KpiValue[] { return r.kpis.filter(x => x.group === g); }
   sum(rows: { count: number }[]): number { return rows.reduce((a, x) => a + x.count, 0); }
   categorised(r: KpiWeekResult): number { return r.insurance.rejectionList.filter(x => x.category !== 'Unclassified').length; }
-  groupBars(g: ApprovalGroup[]): BarRow[] {
-    return g.map(x => ({ key: x.name, label: x.name, values: [(x.rate ?? 0) * 100], note: `${x.disApproved} DisApproved` }));
-  }
   breakdown(r: KpiWeekResult): BarRow[] {
     return [
       { key: 'rate', label: 'Cancellation rate', values: [(r.booking.rate ?? 0) * 100] },
