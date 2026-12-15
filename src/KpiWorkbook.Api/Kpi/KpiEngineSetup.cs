@@ -12,9 +12,16 @@ public sealed record EngineChangeDto(Guid Id, DateTime At, string By, string Kin
 /// The KPI Engine's setup as a file: every KPI's definition and published formula, the published datasets and the parameter values.
 /// Exported from one app (say staging) and imported into another (production), or kept as a backup.
 /// </summary>
+/// <param name="Groups">The KPI groups and their names, in order. Null in files from before groups could be edited.</param>
+/// <param name="Dashboards">The arranged dashboard sections (section → KPI codes in tile order); a section not listed shows its default tiles. Null in files from before dashboard layouts: they are left as they are.</param>
 public sealed record EngineSetupFile(string App, int Format, DateTime ExportedAt, string ExportedBy, string CalculationSource,
-    List<EngineSetupKpi> Kpis, List<EngineSetupDataset> Datasets, Dictionary<string, JsonElement> Parameters);
-public sealed record EngineSetupKpi(string Code, DefinitionEdit Definition, FormulaEdit? Formula, int? Version);
+    List<EngineSetupKpi> Kpis, List<EngineSetupDataset> Datasets, Dictionary<string, JsonElement> Parameters,
+    Dictionary<string, List<string>>? Dashboards = null, List<EngineSetupGroup>? Groups = null);
+/// <summary>A KPI group in the file, in the file's order. An import adds the groups this app lacks and renames the others; it deletes none.</summary>
+public sealed record EngineSetupGroup(string Key, string Name);
+/// <param name="Custom">A KPI created in the KPI Engine: an import creates it in an app that does not have it (with its Group and Aggregation).</param>
+public sealed record EngineSetupKpi(string Code, DefinitionEdit Definition, FormulaEdit? Formula, int? Version,
+    string? Group = null, string? Aggregation = null, bool Custom = false);
 public sealed record EngineSetupDataset(string Key, DatasetEdit Dataset, int Version);
 
 /// <summary>What an import changes (or changed, when Applied): one line per KPI, dataset or parameter that differs from this app.</summary>
@@ -73,11 +80,17 @@ public sealed partial class KpiFormulaService
         var ids = sets.Select(s => s.Id).ToList();
         var steps = (await db.KpiDatasetSteps.AsNoTracking().Where(s => ids.Contains(s.DatasetId)).ToListAsync(ct)).ToLookup(s => s.DatasetId);
         var parameters = await db.KpiParameters.AsNoTracking().OrderBy(p => p.SortOrder).ToListAsync(ct);
+        var layouts = await db.KpiDashboardLayouts.AsNoTracking().ToListAsync(ct);
+        var groups = await GroupNamesAsync(db, ct);
         return new EngineSetupFile(SetupApp, SetupFormat, DateTime.UtcNow, user, await KpiFormulaStore.SourceAsync(db, ct),
             defs.Select(d => new EngineSetupKpi(d.Code, new DefinitionEdit(d.Name, d.Unit, d.Better, d.Method, d.SourceText, d.Rolling),
-                formulas.TryGetValue(d.Code, out var f) ? ToEdit(f) : null, formulas.GetValueOrDefault(d.Code)?.Version)).ToList(),
+                formulas.TryGetValue(d.Code, out var f) ? ToEdit(f) : null, formulas.GetValueOrDefault(d.Code)?.Version,
+                d.Group, d.Aggregation, !KpiCatalog.IsBuiltIn(d.Code))).ToList(),
             sets.Select(d => new EngineSetupDataset(d.Key, ToEdit(d, steps[d.Id]), d.Version)).ToList(),
-            parameters.ToDictionary(p => p.Key, p => JsonDocument.Parse(p.ValueJson).RootElement.Clone()));
+            parameters.ToDictionary(p => p.Key, p => JsonDocument.Parse(p.ValueJson).RootElement.Clone()),
+            layouts.Where(l => KpiDashboards.Sections.Contains(l.Section)).OrderBy(l => Array.IndexOf(KpiDashboards.Sections, l.Section))
+                .ToDictionary(l => l.Section, KpiDashboards.Codes),
+            groups.Select(g => new EngineSetupGroup(g.Key, g.Value)).ToList());
     }
 
     /// <summary>The same setup as a workbook to read and review (KpiEngineSetupExcel).</summary>
@@ -130,14 +143,60 @@ public sealed partial class KpiFormulaService
                 : $"Published as version {NextVersion(sets.Where(d => d.Key == pub.Key).Select(d => d.Version))} (was {pub.Version})"));
         }
 
-        // KPIs: definitions and formulas. A KPI this app does not have is left out.
+        // KPI groups: the ones this app lacks are added (last in the order), the others take the file's name.
+        var groupRows = await db.KpiGroups.ToListAsync(ct);
+        var newGroups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in file.Groups ?? [])
+        {
+            var key = (g.Key ?? "").Trim().ToUpperInvariant();
+            var name = (g.Name ?? "").Trim();
+            if (!GroupKey().IsMatch(key) || name.Length == 0 || name.Length > MaxGroupName || newGroups.ContainsKey(key))
+                throw AppError.Invalid($"The file has a KPI group '{g.Key}' that is not a group key, has no name, or is listed twice.");
+            var mine = groupRows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (mine is null)
+            {
+                newGroups[key] = name;
+                changes.Add(new EngineImportChange("group", key, $"New group: {name}"));
+            }
+            else if (mine.Name != name)
+            {
+                renamed[mine.Key] = name;
+                changes.Add(new EngineImportChange("group", mine.Key, $"Renamed: {mine.Name} → {name}"));
+            }
+        }
+        var groupNames = groupRows.Select(r => renamed.GetValueOrDefault(r.Key, r.Name)).Concat(newGroups.Values).ToList();
+        if (groupNames.Count != groupNames.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            throw AppError.Invalid("After the import two KPI groups would have the same name.");
+        var knownGroups = groupRows.Select(r => r.Key).Concat(newGroups.Keys).Concat(DefaultGroups.Select(d => d.Key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // KPIs: definitions and formulas. A KPI created in the other app's KPI Engine is created here; another KPI this app does not have is left out.
         var defs = await db.KpiDefinitions.ToDictionaryAsync(d => d.Code, StringComparer.OrdinalIgnoreCase, ct);
+        var newKpis = new Dictionary<string, (string Group, string Aggregation, DefinitionEdit Definition)>(StringComparer.OrdinalIgnoreCase);
         var formulas = await db.KpiFormulas.Where(f => f.Status != Archived).ToListAsync(ct);
         var allVersions = await db.KpiFormulas.AsNoTracking().GroupBy(f => f.Code).Select(g => new { g.Key, Max = g.Max(f => f.Version) }).ToDictionaryAsync(x => x.Key, x => x.Max, ct);
         var newFormulas = new Dictionary<string, FormulaEdit>(StringComparer.OrdinalIgnoreCase);
         var newDefs = new Dictionary<string, DefinitionEdit>(StringComparer.OrdinalIgnoreCase);
         foreach (var k in file.Kpis ?? [])
         {
+            if (!defs.ContainsKey(k.Code ?? "") && k.Custom)
+            {
+                var code = CleanCode(k.Code);
+                if (KpiCatalog.IsBuiltIn(code) || newKpis.ContainsKey(code)) throw AppError.Invalid($"The file has KPI {code} twice, or as a new KPI with a built-in code.");
+                if (!knownGroups.Contains(k.Group ?? "") || !Aggregations.Contains(k.Aggregation ?? ""))
+                    throw AppError.Invalid($"New KPI {code} in the file needs a group ({string.Join(", ", knownGroups)}) and an aggregation ({string.Join(", ", Aggregations)}).");
+                try { CheckDefinition(k.Definition); }
+                catch (AppError err) { throw AppError.Invalid($"New KPI {code} in the file: {err.Message}"); }
+                newKpis[code] = (k.Group!, k.Aggregation!, k.Definition);
+                changes.Add(new EngineImportChange("kpi", code, $"New KPI: {k.Definition.Name.Trim()}"));
+                if (k.Formula is { } nf)
+                {
+                    if (!FormulaOps.Modes.Contains(nf.Mode)) throw AppError.Invalid($"KPI {code}'s formula in the file has an unknown mode '{nf.Mode}'.");
+                    newFormulas[code] = Clean(nf);
+                    changes.Add(new EngineImportChange("formula", code, "Formula published (it had none)"));
+                }
+                continue;
+            }
             if (!defs.TryGetValue(k.Code ?? "", out var d)) { warnings.Add($"KPI {k.Code} is not in this app: left out."); continue; }
             if (k.Definition is { } e)
             {
@@ -172,6 +231,33 @@ public sealed partial class KpiFormulaService
             changes.Add(new EngineImportChange("parameter", "@" + p.Key, $"{Shown(p.ValueJson)} → {Shown(json)}"));
         }
 
+        // Dashboard layouts: each section as the file arranges it (a section it does not list goes back to its default tiles).
+        var layouts = await db.KpiDashboardLayouts.ToListAsync(ct);
+        var newLayouts = new Dictionary<string, List<string>?>();
+        if (file.Dashboards is { } boards)
+        {
+            var known = defs.Keys.Concat(newKpis.Keys).ToDictionary(c => c, c => defs.TryGetValue(c, out var x) ? x.Code : c, StringComparer.OrdinalIgnoreCase);
+            foreach (var section in KpiDashboards.Sections)
+            {
+                var mine = layouts.FirstOrDefault(l => l.Section == section) is { } l ? KpiDashboards.Codes(l) : null;
+                List<string>? theirs = null;
+                if (boards.TryGetValue(section, out var list))
+                {
+                    theirs = [];
+                    foreach (var c in list ?? [])
+                    {
+                        if (!known.TryGetValue(c?.Trim() ?? "", out var code)) { warnings.Add($"Dashboard {section}: KPI {c} is not in this app: left out."); continue; }
+                        if (!theirs.Contains(code)) theirs.Add(code);
+                    }
+                }
+                if (mine is null ? theirs is null : theirs is not null && mine.SequenceEqual(theirs)) continue;
+                newLayouts[section] = theirs;
+                changes.Add(new EngineImportChange("dashboard", section, theirs is null ? "Back to the default tiles" : $"Tiles: {(theirs.Count == 0 ? "none" : string.Join(", ", theirs))}"));
+            }
+            foreach (var section in boards.Keys.Where(k => !KpiDashboards.Sections.Contains(k)))
+                warnings.Add($"Dashboard section {section} is not in this app: left out.");
+        }
+
         var source = await KpiFormulaStore.SourceAsync(db, ct);
         if (!string.Equals(file.CalculationSource, source, StringComparison.OrdinalIgnoreCase))
             warnings.Add($"The file's app used the {SourceName(file.CalculationSource)}; this app keeps the {SourceName(source)} (change it on this page).");
@@ -185,8 +271,11 @@ public sealed partial class KpiFormulaService
         var published = formulas.Where(f => f.Status == Published).ToDictionary(f => f.Code, ToEdit, StringComparer.OrdinalIgnoreCase);
         foreach (var (code, f) in newFormulas) published[code] = f;
         foreach (var (code, f) in published)
-            if (defs.TryGetValue(code, out var d) && (newFormulas.ContainsKey(code) || newSets.Count > 0))
-                problems.AddRange(checker.CheckFormula(ToDef(d.Code, d.Aggregation, f)).Select(p => $"KPI {code}: {p.Where}: {p.Message}"));
+        {
+            var agg = defs.TryGetValue(code, out var d) ? d.Aggregation : newKpis.TryGetValue(code, out var nk) ? nk.Aggregation : null;
+            if (agg is not null && (newFormulas.ContainsKey(code) || newSets.Count > 0))
+                problems.AddRange(checker.CheckFormula(ToDef(code, agg, f)).Select(p => $"KPI {code}: {p.Where}: {p.Message}"));
+        }
         if (problems.Count > 0)
             throw AppError.Invalid($"The file cannot be imported: {string.Join(" · ", problems.Take(3))}" + (problems.Count > 3 ? $" (and {problems.Count - 3} more)" : ""));
 
@@ -213,6 +302,32 @@ public sealed partial class KpiFormulaService
                 Id = Guid.NewGuid(), DatasetId = row.Id, Order = i + 1, Op = s.Op, Expr = s.Expr, KeyExpr = s.KeyExpr, OrderExpr = s.OrderExpr,
                 Alias = s.Alias, RefDataset = s.RefDataset, RefKeyExpr = s.RefKeyExpr, Notes = s.Notes,
             }));
+        }
+        var groupOrder = groupRows.Select(r => r.SortOrder).DefaultIfEmpty(0).Max();
+        foreach (var (key, name) in newGroups)
+            db.KpiGroups.Add(new KpiGroupDefinition { Key = key, Name = name, SortOrder = ++groupOrder, UpdatedBy = user, UpdatedAt = now });
+        foreach (var (key, name) in renamed)
+        {
+            var r = groupRows.First(x => x.Key == key);
+            (r.Name, r.UpdatedBy, r.UpdatedAt) = (name, user, now);
+        }
+        await db.SaveChangesAsync(ct);
+        var order = defs.Values.Select(d => d.SortOrder).DefaultIfEmpty(0).Max();
+        foreach (var (code, (group, aggregation, e)) in newKpis)
+        {
+            db.KpiDefinitions.Add(new KpiDefinition
+            {
+                Code = code, Group = group, Name = e.Name.Trim(), Unit = e.Unit, Better = e.Better, Aggregation = aggregation, Method = e.Method?.Trim() ?? "",
+                SourceText = e.SourceText?.Trim() ?? "", Rolling = e.Rolling, SortOrder = ++order, Engine = "formula", UpdatedBy = user, UpdatedAt = now,
+            });
+            allVersions.Remove(code);
+        }
+        foreach (var (section, codes) in newLayouts)
+        {
+            var row = layouts.FirstOrDefault(l => l.Section == section);
+            if (codes is null) { if (row is not null) db.KpiDashboardLayouts.Remove(row); continue; }
+            if (row is null) db.KpiDashboardLayouts.Add(row = new KpiDashboardLayout { Section = section });
+            (row.CodesJson, row.UpdatedBy, row.UpdatedAt) = (JsonSerializer.Serialize(codes), user, now);
         }
         await db.SaveChangesAsync(ct);
         foreach (var (code, f) in newFormulas)
@@ -245,9 +360,10 @@ public sealed partial class KpiFormulaService
         await db.KpiParityResults.ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
-        var live = source == KpiFormulaStore.Engine;
-        if (live) await kpi.RecalculateAllAsync(ct);
-        return result with { Applied = true, Recalculated = live };
+        // The dashboards read the formulas when the engine is the source, and always for the KPIs created in the engine.
+        var recalc = changes.Any(c => c.Kind is not ("dashboard" or "group")) && await FormulasInUseAsync(ct);
+        if (recalc) await kpi.RecalculateAllAsync(ct);
+        return result with { Applied = true, Recalculated = recalc };
     }
 
     /// <summary>A JSON value without its spacing: the seed writes lists as the file has them.</summary>

@@ -47,6 +47,13 @@ public static class KpiFormulaStore
         return result;
     }
 
+    /// <summary>The KPIs created in the KPI Engine (every definition that is not a built-in KPI), in their order.</summary>
+    public static async Task<List<KpiCatalog.Def>> CustomKpisAsync(KpiDbContext db, CancellationToken ct) =>
+        (await db.KpiDefinitions.AsNoTracking().OrderBy(d => d.SortOrder).ToListAsync(ct))
+            .Where(d => !KpiCatalog.IsBuiltIn(d.Code))
+            .Select(d => new KpiCatalog.Def(d.Code, d.Group, d.Name, d.Unit, d.Better, d.Aggregation, d.Method, d.SourceText, Custom: true, CustomRolling: d.Rolling))
+            .ToList();
+
     public static async Task<Dictionary<string, FormulaDef>> PublishedFormulasAsync(KpiDbContext db, CancellationToken ct)
     {
         var aggs = await db.KpiDefinitions.AsNoTracking().ToDictionaryAsync(d => d.Code, d => d.Aggregation, ct);

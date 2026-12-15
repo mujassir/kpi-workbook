@@ -24,6 +24,7 @@ builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(P
 builder.Services.AddDbContext<KpiDbContext>(o => o.UseSqlite($"Data Source={Path.Combine(dataRoot, "kpi.db")}"));
 builder.Services.AddScoped<KpiService>();
 builder.Services.AddScoped<KpiFormulaService>();
+builder.Services.AddScoped<KpiDashboards>();
 builder.Services.AddScoped<UserService>();
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = Endpoints.MaxUpload);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = Endpoints.MaxUpload);

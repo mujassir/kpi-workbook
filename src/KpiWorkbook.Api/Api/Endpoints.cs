@@ -247,6 +247,13 @@ public static class Endpoints
         formulas.MapPost("/preview", (PreviewRequest body, KpiFormulaService s, CancellationToken ct) => s.PreviewAsync(body, ct));
         formulas.MapPost("/parity", (KpiFormulaService s, CancellationToken ct) => s.ParityAsync(ct));
         formulas.MapGet("/{code}", (string code, KpiFormulaService s, CancellationToken ct) => s.GetAsync(code, ct));
+        // A new KPI (or a clone of one), and deleting a KPI created that way.
+        formulas.MapPost("", (NewKpi body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) => s.CreateAsync(body, user.Identity!.Name!, ct));
+        formulas.MapDelete("/{code}", async (string code, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+        {
+            await s.DeleteAsync(code, user.Identity!.Name!, ct);
+            return Results.NoContent();
+        });
         formulas.MapPut("/{code}/definition", (string code, DefinitionEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
             s.SaveDefinitionAsync(code, body, user.Identity!.Name!, ct));
         formulas.MapPut("/{code}/draft", (string code, FormulaEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
@@ -255,6 +262,30 @@ public static class Endpoints
         formulas.MapPost("/{code}/publish", (string code, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) => s.PublishAsync(code, user.Identity!.Name!, ct));
         formulas.MapPost("/{code}/restore/{version:int}", (string code, int version, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
             s.RestoreAsync(code, version, user.Identity!.Name!, ct));
+
+        // ── KPI groups: everyone reads them (the dashboards show their names, in their order); group admins edit them. ──
+        kpi.MapGet("/groups", (KpiFormulaService s, CancellationToken ct) => s.GroupsAsync(ct));
+        kpi.MapPost("/groups", (NewKpiGroup body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.CreateGroupAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPut("/groups/order", (KpiGroupOrder body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.OrderGroupsAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPut("/groups/{key}", (string key, KpiGroupEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.SaveGroupAsync(key, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapDelete("/groups/{key}", async (string key, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+        {
+            await s.DeleteGroupAsync(key, user.Identity!.Name!, ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Roles.GroupAdmin);
+
+        // ── Dashboard layouts: the KPI tiles of each dashboard section. Everyone reads them; group admins arrange them. ──
+        kpi.MapGet("/dashboards", (KpiDashboards s, CancellationToken ct) => s.ListAsync(ct));
+        kpi.MapPut("/dashboards/{section}", (string section, DashboardLayoutEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.SaveAsync(section, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapDelete("/dashboards/{section}", async (string section, KpiDashboards s, CancellationToken ct) =>
+        {
+            await s.ResetAsync(section, ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Roles.GroupAdmin);
 
         var datasets = kpi.MapGroup("/datasets").RequireAuthorization(Roles.GroupAdmin);
         datasets.MapGet("", (KpiFormulaService s, CancellationToken ct) => s.ListDatasetsAsync(ct));

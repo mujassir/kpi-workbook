@@ -175,3 +175,29 @@ public class KpiParityResult
     /// <summary>The first mismatches as JSON: week, hospital, formula value, coded value.</summary>
     public string? MismatchesJson { get; set; }
 }
+
+/// <summary>
+/// The KPI tiles of one dashboard section (overview, opd, er, booking, intraop, supporting, quality), in order, as a group admin
+/// arranged them. A section with no row shows its default tiles. One layout for the group: every hospital sees it.
+/// </summary>
+public class KpiDashboardLayout
+{
+    public string Section { get; set; } = "";
+    /// <summary>The KPI codes as JSON, in tile order.</summary>
+    public string CodesJson { get; set; } = "[]";
+    public string UpdatedBy { get; set; } = "";
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// A KPI group (A headline, B data quality, C intra-op, D supporting, and any a group admin adds): its name and its place in
+/// the order the dashboards, settings and KPI Engine list the groups in. The built-in groups can be renamed, not deleted.
+/// </summary>
+public class KpiGroupDefinition
+{
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int SortOrder { get; set; }
+    public string UpdatedBy { get; set; } = "";
+    public DateTime UpdatedAt { get; set; }
+}

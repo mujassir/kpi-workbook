@@ -28,6 +28,8 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
     public DbSet<KpiParityResult> KpiParityResults => Set<KpiParityResult>();
     public DbSet<KpiEngineSetting> KpiEngineSettings => Set<KpiEngineSetting>();
     public DbSet<KpiEngineChange> KpiEngineChanges => Set<KpiEngineChange>();
+    public DbSet<KpiDashboardLayout> KpiDashboardLayouts => Set<KpiDashboardLayout>();
+    public DbSet<KpiGroupDefinition> KpiGroups => Set<KpiGroupDefinition>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -58,6 +60,8 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
         b.Entity<KpiParityResult>().HasKey(p => p.Code);
         b.Entity<KpiEngineSetting>().HasKey(p => p.Key);
         b.Entity<KpiEngineChange>().HasIndex(c => c.At);
+        b.Entity<KpiDashboardLayout>().HasKey(l => l.Section);
+        b.Entity<KpiGroupDefinition>().HasKey(g => g.Key);
 
         // The app's own time stamps are written as DateTime.UtcNow, but SQLite gives them back with no kind, and the browser
         // would read them as local time. Read them as UTC. The times from the hospital files (WeekStart, SurgeryDate, RequestedAt…)

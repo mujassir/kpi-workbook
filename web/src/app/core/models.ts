@@ -1,7 +1,8 @@
 // The API's contract (KpiModels.cs on the server).
 export type Unit = '%' | 'days' | 'min' | 'hours' | 'count';
 export type Better = 'higher' | 'lower' | 'none';
-export type KpiGroupKey = 'A' | 'B' | 'C' | 'D';
+/** A KPI group's key: A to D are built in; group admins add others (KPI Engine → KPI groups). */
+export type KpiGroupKey = string;
 export const GROUP_NAMES: Record<string, string> = { A: 'Headline KPIs', B: 'Data quality', C: 'Intra-op KPIs', D: 'Supporting KPIs' };
 
 export interface HospitalRef { id: string; slug: string; name: string; }

@@ -1,20 +1,23 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
+import { KpiGroups } from '../core/kpi-groups';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { API } from '../core/api';
-import { Auth } from '../core/auth';
 import { formatDec } from '../core/decimal';
 import { HospitalStore } from '../core/hospital';
 import {
-  CancellationCase, Check, ClinicCases, ClinicRequests, GROUP_NAMES, GroupCell, GroupOverview, GroupRow,
+  CancellationCase, Check, ClinicCases, ClinicRequests, GroupCell, GroupOverview, GroupRow,
   KpiCompare, KpiValue, KpiWeekResult, LeadCase, OriginCount, ReasonCount, Rejection, Room, Trends, TrendSeries, UNCLASSIFIED,
 } from '../core/models';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
 import { BarRow, CHARTS, ChartSeries } from '../shared/charts';
 import { Download } from '../shared/download';
-import { Info, KpiCard, KpiInfo, KpiRange, MiniRange, RangeDomain, Spark, rangeDomain, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
+import { Info, KpiInfo, MiniRange, RangeDomain, Spark, rangeDomain, betterText, changeText, chipKind, dirArrow, dmy, kpiText, weekLabel } from '../shared/kpi';
 import { Col, UI } from '../shared/ui';
+import { Confirm } from '../shared/confirm';
+import { Auth, toApiError } from '../core/auth';
+import { DashboardLayouts, KpiTiles, TileSection, defaultTiles } from './dashboard-tiles';
 
 export type View = 'overview' | 'opd' | 'er' | 'booking' | 'intraop' | 'supporting' | 'cancellations' | 'rejections' | 'above' | 'checks';
 
@@ -29,6 +32,11 @@ const TITLES: Record<View, { title: string; purpose: string }> = {
   rejections: { title: 'Insurance rejections', purpose: 'DisApproved approvals in scope, with their category from the rejection reason mapping.' },
   above: { title: 'Above-target cases', purpose: 'OPD cases whose lead time is above the target, worst first. Patient IDs are masked.' },
   checks: { title: 'Data checks', purpose: 'READY when nothing reads CHECK.' },
+};
+
+/** The KPI tile sections of each dashboard page. */
+const SECTIONS: Partial<Record<View, TileSection[]>> = {
+  overview: ['overview'], opd: ['opd'], er: ['er'], booking: ['booking'], intraop: ['intraop'], supporting: ['supporting', 'quality'],
 };
 
 const pctCol = (r: { rate: number | null }) => r.rate === null ? null : r.rate * 100;
@@ -48,10 +56,13 @@ function readGroupShow(): GroupShow {
 /** Every dashboard of the selected hospital and week (the pickers at the top). Which one comes from the route. */
 @Component({
   selector: 'v-dashboard',
-  imports: [RouterLink, Info, KpiCard, KpiInfo, KpiRange, Spark, Download, ...CHARTS, ...UI],
+  imports: [RouterLink, Info, KpiInfo, KpiTiles, Spark, Download, ...CHARTS, ...UI],
   template: `
     <v-page [title]="pageTitle()" [purpose]="purpose()" [wide]="view() === 'rejections'">
       <ng-container actions>
+        @if (hasTiles() && auth.isGroupAdmin() && store.result.value() && !editing()) {
+          <button class="btn" type="button" (click)="arrange()">Edit KPI widgets</button>
+        }
         @if (hasTiles()) {
           <div class="seg" role="group" aria-label="KPI view">
             <button type="button" [class.on]="tiles() === 'tiles'" [attr.aria-pressed]="tiles() === 'tiles'" (click)="setTiles('tiles')">Tiles</button>
@@ -64,7 +75,7 @@ function readGroupShow(): GroupShow {
           }
         }
       </ng-container>
-      <v-state [loading]="(store.weeks.isLoading() && !store.weeks.value()) || (store.result.isLoading() && !store.result.value())" [error]="store.weeks.error() || store.result.error()">
+      <v-state [loading]="(store.weeks.isLoading() && !store.weeks.value()) || (store.result.isLoading() && !store.result.value()) || (hasTiles() && layouts.res.isLoading() && !layouts.res.value())" [error]="store.weeks.error() || store.result.error()">
         @if (store.weeks.value()?.length === 0) {
           <section class="card empty">
             <h2>No week yet for {{ hospitals.current()?.name }}</h2>
@@ -79,11 +90,7 @@ function readGroupShow(): GroupShow {
           @switch (view()) {
             @case ('overview') {
               <h2 class="sec">Headline KPIs</h2>
-              <div class="grid kpis">
-                @for (k of group(r, 'A'); track k.code) {
-                  @if (tiles() === 'range') { <v-kpi-range [kpi]="k" [cmp]="c(k.code)" /> } @else { <v-kpi-card [kpi]="k" [cmp]="c(k.code)" /> }
-                }
-              </div>
+              <v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('overview', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="Headline KPIs" (codesChange)="setDraft('overview', $event)" />
               <section class="card" style="margin-top:16px">
                 <h2>Every KPI — this week against the previous week</h2>
                 <p class="muted">Change in percentage points for rates. Green = better, red = worse, by the KPI's direction. The trend shows the last 8 weeks of this hospital.</p>
@@ -112,9 +119,7 @@ function readGroupShow(): GroupShow {
               </section>
             }
             @case ('opd') {
-              <div class="grid kpis">
-                @for (code of ['A2', 'A3', 'A4', 'A5', 'A9']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
-              </div>
+              <v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('opd', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="OPD KPIs" (codesChange)="setDraft('opd', $event)" />
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
                   <h2>A9 · Elective (OPD) share of performed cases
@@ -130,7 +135,7 @@ function readGroupShow(): GroupShow {
               </div>
             }
             @case ('er') {
-              <div class="grid kpis">@if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, 'A8')" [cmp]="c('A8')" /> } @else { <v-kpi-card [kpi]="k(r, 'A8')" [cmp]="c('A8')" /> }</div>
+<v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('er', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="ER KPIs" (codesChange)="setDraft('er', $event)" />
               <section class="card" style="margin-top:14px">
                 <h2>ER requests that reached surgery within 14 days, by clinic</h2>
                 <v-table [rows]="r.er.clinics" [columns]="requestCols('Reached surgery')" caption="ER by clinic"
@@ -138,9 +143,7 @@ function readGroupShow(): GroupShow {
               </section>
             }
             @case ('booking') {
-              <div class="grid kpis">
-                @for (code of ['A6', 'A7', 'D6']; track code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="k(r, code)" [cmp]="c(code)" /> } @else { <v-kpi-card [kpi]="k(r, code)" [cmp]="c(code)" /> } }
-              </div>
+              <v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('booking', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="Booking KPIs" (codesChange)="setDraft('booking', $event)" />
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
                   <h2>B7 · Cancellation reasons</h2>
@@ -172,11 +175,7 @@ function readGroupShow(): GroupShow {
                 <p class="notice">OR utilisation (C13) needs the hospital's weekly hour capacity.
                   @if (auth.isAdmin()) { <a routerLink="/settings/hospitals">Set them in Settings → Hospitals</a>. } @else { Ask an administrator to set them. }</p>
               }
-              <div class="grid kpis">
-                @for (x of group(r, 'C'); track x.code) {
-                  @if (tiles() === 'range') { <v-kpi-range [kpi]="x" [cmp]="c(x.code)" /> } @else { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> }
-                }
-              </div>
+              <v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('intraop', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="Intra-op KPIs" (codesChange)="setDraft('intraop', $event)" />
               <div class="grid two" style="margin-top:14px">
                 <section class="card">
                   <h2>By OR room</h2>
@@ -197,13 +196,9 @@ function readGroupShow(): GroupShow {
             }
             @case ('supporting') {
               <h2 class="sec">Supporting KPIs</h2>
-              <div class="grid kpis">
-                @for (x of group(r, 'D'); track x.code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="x" [cmp]="c(x.code)" /> } @else { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> } }
-              </div>
+              <v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('supporting', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="Supporting KPIs" (codesChange)="setDraft('supporting', $event)" />
               <h2 class="sec">Data quality</h2>
-              <div class="grid kpis">
-                @for (x of group(r, 'B'); track x.code) { @if (tiles() === 'range') { <v-kpi-range [kpi]="x" [cmp]="c(x.code)" /> } @else { <v-kpi-card [kpi]="x" [cmp]="c(x.code)" /> } }
-              </div>
+              <v-kpi-tiles [kpis]="r.kpis" [codes]="tilesOf('quality', r)" [cmp]="c" [mode]="tiles()" [editing]="editing()" label="Data quality KPIs" (codesChange)="setDraft('quality', $event)" />
             }
             @case ('cancellations') {
               <v-table [rows]="r.booking.cases" [columns]="caseCols" caption="Cancellations" empty="No cancellations file, or no rows in it." />
@@ -232,6 +227,17 @@ function readGroupShow(): GroupShow {
               </section>
             }
           }
+          @if (editing()) {
+            <div class="arrange-bar" role="region" aria-label="Edit KPI widgets">
+              <span><strong>Editing this page's KPI widgets</strong> <span class="faint">for every hospital. Drag a widget onto another's place, or use its arrows.
+                {{ layoutNote() }}</span></span>
+              <span class="sp"></span>
+              @if (layoutError()) { <span class="bad" role="alert">{{ layoutError() }}</span> }
+              <button class="btn ghost" type="button" (click)="resetTiles(r)" [disabled]="layoutBusy()">Default widgets</button>
+              <button class="btn" type="button" (click)="cancelArrange()" [disabled]="layoutBusy()">Cancel</button>
+              <button class="btn primary" type="button" (click)="saveTiles(r)" [disabled]="layoutBusy() || !layoutDirty()">{{ layoutBusy() ? 'Saving…' : 'Save' }}</button>
+            </div>
+          }
         }
       </v-state>
     </v-page>
@@ -251,6 +257,10 @@ function readGroupShow(): GroupShow {
     table.cmp .n { text-align: right; font-variant-numeric: tabular-nums; }
     table.cmp .strong { font-weight: 700; }
     table.cmp .better { color: var(--good); font-weight: 600; } table.cmp .worse { color: var(--bad); font-weight: 600; } table.cmp .same { color: var(--text-3); }
+    .arrange-bar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 8px 10px; flex-wrap: wrap; align-items: center; padding: 10px 12px; margin-top: 16px;
+      background: var(--surface-solid); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow-sm); font-size: 13px; }
+    .arrange-bar .sp { flex: 1; }
+    .arrange-bar .bad { color: var(--bad); }
     .st { font-size: 12px; font-weight: 600; } .st.on { color: var(--good); } .st.off { color: var(--bad); } .st.none, .st.nodata { color: var(--text-3); }
   `,
 })
@@ -260,7 +270,9 @@ export class Dashboard {
   auth = inject(Auth);
   API = API;
   view = input<View>('overview');
-  groups = ['A', 'C', 'D', 'B'];
+  private kpiGroups = inject(KpiGroups);
+  /** The KPI groups in their order (KPI Engine → KPI groups). */
+  get groups(): string[] { return this.kpiGroups.keys(); }
   t = computed(() => TITLES[this.view()]);
   pageTitle = computed(() => { const h = this.hospitals.current()?.name; return h ? `${h} · ${this.t().title}` : this.t().title; });
   purpose = computed(() => {
@@ -276,7 +288,7 @@ export class Dashboard {
   private cmpMap = computed(() => new Map((this.store.comparison.value()?.kpis ?? []).map(x => [x.code, x])));
   c = (code: string): KpiCompare | null => this.cmpMap().get(code) ?? null;
   dmy = dmy; kt = kpiText; ct = changeText; arrow = dirArrow; label = weekLabel;
-  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  groupName = (g: string) => this.kpiGroups.name(g);
   statusWord = (k: KpiValue) => k.status === 'on' ? 'On target' : k.status === 'off' ? 'Off target' : k.status === 'nodata' ? 'No data' : k.better === 'none' ? 'Monitored' : 'No target';
   pctFmt2 = (v: number): string => `${formatDec(String(v), 1)}%`;
   /** The dashboards with KPI tiles, which offer the Tiles | Range switch. */
@@ -317,6 +329,57 @@ export class Dashboard {
       sub: r => r.rule ? (r.rule === 'report' ? 'from the report' : 'rule: ' + r.rule) : null }];
   checkCols: Col<Check>[] = [{ key: 'check', label: 'Check', sub: r => r.hint || null }, { key: 'result', label: 'Result' },
     { key: 'status', label: 'Status', type: 'chip', chip: r => chipKind(r.status) }];
+
+  // ── Arranging the KPI tiles (group admins): one layout per section, for every hospital ──
+  layouts = inject(DashboardLayouts);
+  private ask = inject(Confirm);
+  editing = signal(false);
+  drafts = signal<Partial<Record<TileSection, string[]>>>({});
+  layoutBusy = signal(false);
+  layoutError = signal<string | null>(null);
+  /** The tile sections of this page. */
+  sections = computed<TileSection[]>(() => SECTIONS[this.view()] ?? []);
+  tilesOf(s: TileSection, r: KpiWeekResult): string[] {
+    return (this.editing() ? this.drafts()[s] : undefined) ?? this.layouts.codes(s, r.kpis);
+  }
+  setDraft(s: TileSection, codes: string[]): void { this.drafts.update(d => ({ ...d, [s]: codes })); }
+  /** The sections whose arranged tiles differ from what is saved. */
+  private changed(r: KpiWeekResult): TileSection[] {
+    return this.sections().filter(s => { const d = this.drafts()[s]; return d && d.join() !== this.layouts.codes(s, r.kpis).join(); });
+  }
+  layoutDirty = computed(() => { const r = this.store.result.value(); return !!r && this.editing() && this.changed(r).length > 0; });
+  layoutNote = computed(() => {
+    const saved = this.sections().map(s => this.layouts.layout(s)).filter(l => !!l);
+    if (!saved.length) return 'This page shows its default tiles.';
+    const last = saved.reduce((a, b) => (a.updatedAt > b.updatedAt ? a : b));
+    return `KPI widgets last edited by ${last.updatedBy}, ${new Date(last.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.`;
+  });
+  arrange(): void { this.drafts.set({}); this.layoutError.set(null); this.editing.set(true); }
+  async cancelArrange(): Promise<void> {
+    if (this.layoutDirty() && !await this.ask.ask({ title: 'Discard the widget changes?', ok: 'Discard', danger: true, message: 'The KPI widgets go back to how they were saved.' })) return;
+    this.editing.set(false); this.drafts.set({}); this.layoutError.set(null);
+  }
+  /** Every section of the page back to its default tiles (saved with Save). */
+  resetTiles(r: KpiWeekResult): void {
+    const d: Partial<Record<TileSection, string[]>> = {};
+    for (const s of this.sections()) d[s] = defaultTiles(s, r.kpis);
+    this.drafts.set(d);
+  }
+  async saveTiles(r: KpiWeekResult): Promise<void> {
+    this.layoutBusy.set(true); this.layoutError.set(null);
+    try {
+      await this.layouts.save(this.changed(r).map(s => {
+        const codes = this.drafts()[s]!;
+        return { section: s, codes, isDefault: codes.join() === defaultTiles(s, r.kpis).join() };
+      }));
+      this.editing.set(false); this.drafts.set({});
+    } catch (e) { this.layoutError.set(toApiError(e).message); }
+    finally { this.layoutBusy.set(false); }
+  }
+  async canLeave(): Promise<boolean> {
+    if (!this.layoutDirty()) return true;
+    return this.ask.ask({ title: 'Leave without saving the KPI widgets?', ok: 'Leave without saving', danger: true, message: 'The KPI widget changes on this page are not saved yet.' });
+  }
 
   k(r: KpiWeekResult, code: string): KpiValue { return r.kpis.find(x => x.code === code)!; }
   group(r: KpiWeekResult, g: string): KpiValue[] { return r.kpis.filter(x => x.group === g); }
@@ -371,9 +434,11 @@ export class Dashboard {
 export class TrendsPage {
   hospitals = inject(HospitalStore);
   kt = kpiText; better = betterText;
-  groups = ['A', 'C', 'D', 'B'];
+  private kpiGroups = inject(KpiGroups);
+  /** The KPI groups in their order (KPI Engine → KPI groups). */
+  get groups(): string[] { return this.kpiGroups.keys(); }
   group = signal('A');
-  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  groupName = (g: string) => this.kpiGroups.name(g);
   res = apiResource<Trends>(() => this.hospitals.slug() ? 'kpi/trends' : null, () => ({ hospital: this.hospitals.slug() }));
   shown = (t: Trends) => t.kpis.filter(k => k.group === this.group());
   /** Quick ranges, counted back from the hospital's latest week (not today), so older data still shows. 0 = every week. */
@@ -544,9 +609,11 @@ export class GroupPage {
   API = API;
   week = signal<string | null>(null);
   res = apiResource<GroupOverview>(() => 'kpi/group', () => ({ weekStart: this.week() }));
-  groups = ['A', 'C', 'D', 'B'];
+  private kpiGroups = inject(KpiGroups);
+  /** The KPI groups in their order (KPI Engine → KPI groups). */
+  get groups(): string[] { return this.kpiGroups.keys(); }
   kt = kpiText; ct = changeText; arrow = dirArrow;
-  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  groupName = (g: string) => this.kpiGroups.name(g);
   weekText = (w: string) => { const d = new Date(w + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 6); return weekLabel({ weekStart: w, weekEnd: d.toISOString().slice(0, 10) }); };
   rowsOf = (g: GroupOverview, grp: string): GroupRow[] => g.kpis.filter(k => k.group === grp);
   hName = (g: GroupOverview, slug: string | null) => slug ? g.hospitals.find(h => h.slug === slug)?.name ?? '' : '—';

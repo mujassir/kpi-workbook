@@ -20,10 +20,10 @@ public static class KpiExcelExport
     /// <summary>The week's stored rows of its source files, in file order.</summary>
     public sealed record Inputs(List<KpiAdmissionRow> Admissions, List<KpiApprovalRow> Approvals, List<KpiCancellationRow> Cancellations, List<KpiSsiRow> Ssi);
 
-    public static byte[] Build(KpiWeekResult r, KpiWeekComparison cmp, KpiTrends trends, Inputs inputs)
+    public static byte[] Build(KpiWeekResult r, KpiWeekComparison cmp, KpiTrends trends, Inputs inputs, IReadOnlyDictionary<string, string> groupNames)
     {
         using var wb = new XLWorkbook();
-        KpiRef(wb.AddWorksheet("KPI Ref"), r, cmp);
+        KpiRef(wb.AddWorksheet("KPI Ref"), r, cmp, groupNames);
         Opd(wb.AddWorksheet("OPD"), r);
         Er(wb.AddWorksheet("ER"), r);
         Booking(wb.AddWorksheet("Booking"), r);
@@ -42,7 +42,7 @@ public static class KpiExcelExport
     }
 
     /// <summary>The group overview: one row per KPI, the three hospitals and the group total, with each one's previous week and change.</summary>
-    public static byte[] BuildGroup(KpiGroup g)
+    public static byte[] BuildGroup(KpiGroup g, IReadOnlyDictionary<string, string> groupNames)
     {
         using var wb = new XLWorkbook();
         var ws = wb.AddWorksheet("Group overview");
@@ -56,11 +56,11 @@ public static class KpiExcelExport
         var cols = new List<Col> { new("Code", null, 7), new("KPI", null, 42), new("Better", null, 8), new("Target", null, 10) };
         foreach (var h in g.Hospitals) { cols.Add(new(h.Name, null, 12)); cols.Add(new("vs prev.", null, 10)); }
         cols.Add(new("Group", null, 12)); cols.Add(new("vs prev.", null, 10)); cols.Add(new("Best", null, 14)); cols.Add(new("Worst", null, 14));
-        foreach (var grp in g.Kpis.GroupBy(k => k.Group))
+        foreach (var grp in g.Kpis.GroupBy(k => k.Group).OrderBy(x => Order(groupNames, x.Key)))
         {
             var rows = grp.ToList();
             var first = row + 2;
-            row = Table(ws, row, 1, KpiCatalog.GroupNames.GetValueOrDefault(grp.Key, grp.Key), cols.ToArray(), rows.Select(k =>
+            row = Table(ws, row, 1, groupNames.GetValueOrDefault(grp.Key, grp.Key), cols.ToArray(), rows.Select(k =>
             {
                 var v = new List<object?> { k.Code, k.Name, Better(k.Better), k.Target };
                 foreach (var h in g.Hospitals) { var c = k.Hospitals.GetValueOrDefault(h.Slug); v.Add(c?.Value); v.Add(c?.Change); }
@@ -119,6 +119,13 @@ public static class KpiExcelExport
     private sealed record Col(string Header, string? Format = null, double Width = 14, bool Bar = false);
 
     /// <summary>A titled table at (row, col); returns the row after it.</summary>
+    /// <summary>A group's place in the groups' order (unknown groups last).</summary>
+    private static int Order(IReadOnlyDictionary<string, string> groupNames, string key)
+    {
+        var i = groupNames.Keys.ToList().IndexOf(key);
+        return i < 0 ? int.MaxValue : i;
+    }
+
     private static int Table(IXLWorksheet ws, int row, int col, string? title, Col[] cols, IEnumerable<object?[]> rows, string? note = null)
     {
         if (title is not null)
@@ -211,7 +218,7 @@ public static class KpiExcelExport
 
     // ── Tabs ────────────────────────────────────────────────────────────────
 
-    private static void KpiRef(IXLWorksheet ws, KpiWeekResult r, KpiWeekComparison cmp)
+    private static void KpiRef(IXLWorksheet ws, KpiWeekResult r, KpiWeekComparison cmp, IReadOnlyDictionary<string, string> groupNames)
     {
         var row = Title(ws, r, "OR PERFORMANCE — KPI reference, this week against the previous week");
         Col[] cols =
@@ -220,11 +227,11 @@ public static class KpiExcelExport
             new("This week", null, 11), new("Previous week", null, 12), new("Change", null, 10), new("Trend", null, 10), new("4-week rolling", null, 12),
             new("Status", null, 12), new("Basis", null, 40), new("Calculation method", null, 60), new("Source", null, 30),
         ];
-        foreach (var grp in r.Kpis.GroupBy(k => k.Group))
+        foreach (var grp in r.Kpis.GroupBy(k => k.Group).OrderBy(x => Order(groupNames, x.Key)))
         {
             var list = grp.ToList();
             var first = row + 2;
-            row = Table(ws, row, 1, KpiCatalog.GroupNames.GetValueOrDefault(grp.Key, grp.Key), cols, list.Select(k =>
+            row = Table(ws, row, 1, groupNames.GetValueOrDefault(grp.Key, grp.Key), cols, list.Select(k =>
             {
                 var c = cmp.Kpis.FirstOrDefault(x => x.Code == k.Code);
                 return new object?[]

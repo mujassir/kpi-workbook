@@ -7,6 +7,7 @@ import { firstValueFrom, map } from 'rxjs';
 import { API, Api } from '../core/api';
 import { toApiError } from '../core/auth';
 import { HospitalStore } from '../core/hospital';
+import { KpiGroups } from '../core/kpi-groups';
 import { apiResource } from '../core/resource';
 import { Confirm } from '../shared/confirm';
 import { Download } from '../shared/download';
@@ -17,9 +18,8 @@ import {
   MODES, OPS, OP_LABELS, ParameterDto, byCode, PreviewRequest, PreviewResult, SOURCES, StepEdit, UNITS, diffFields, emptyStep,
 } from './kpi-formulas.models';
 
-const GROUPS: Record<string, string> = { A: 'A · Access (OPD and ER to OR)', B: 'B · Booking', C: 'C · Intra-op and OR use', D: 'D · Supporting' };
 
-const STYLES = `
+export const STYLES = `
   table.tg { width: 100%; border-collapse: collapse; font-size: 13px; }
   table.tg td, table.tg th { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
   table.tg th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
@@ -53,6 +53,28 @@ const STYLES = `
   /* Every group is its own table: fixed column widths keep them lined up, whatever a group's rows hold. */
   table.klist { table-layout: fixed; width: 100%; }
   table.klist td { overflow-wrap: anywhere; }
+`;
+
+/** On/off rows (a switch with a title and a description), as the definition's 4-week rolling setting. */
+export const TOGGLE_STYLES = `
+    .toggles { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+    .tg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 12px 14px; cursor: pointer;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--surface-solid); transition: border-color var(--fast), background var(--fast); }
+    .tg-row:hover { border-color: var(--border-strong); }
+    .tg-row.on { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); }
+    .tg-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .tg-title { font-weight: 650; font-size: 13.5px; color: var(--text); }
+    .tg-desc { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+    .tg-state { font-size: 12px; font-weight: 650; color: var(--text-3); min-width: 22px; text-align: right; }
+    .tg-row.on .tg-state { color: var(--accent-strong); }
+    .tg-row input.switch { flex: none; box-sizing: border-box; appearance: none; -webkit-appearance: none; width: 38px; height: 22px; min-height: 0; padding: 0; margin: 0; border-radius: 99px; cursor: pointer;
+      background: var(--surface-3); border: 1px solid var(--border-strong); position: relative; box-shadow: none; transition: background var(--fast), border-color var(--fast); }
+    .tg-row input.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+      box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--fast); }
+    .tg-row input.switch:checked { background: var(--accent); border-color: var(--accent); }
+    .tg-row input.switch:checked::after { transform: translateX(16px); }
+    .tg-row input.switch:focus-visible { outline: none; box-shadow: var(--ring); }
+    .tg-note { font-size: 12px; margin: 2px 2px 0; }
 `;
 
 /** The editors' layout switch (side by side · tabbed), beside the back link. */
@@ -97,6 +119,8 @@ function parityChip(p: { weeks: number; matches: number } | null | undefined): {
     <v-page title="KPIs" [purpose]="'How each KPI is calculated, held as editable formulas. ' + (source.live() ? 'The dashboards use these formulas (Engine settings); ' : 'The dashboards use the built-in code (Engine settings); ') + 'the parity check compares the formulas with the built-in code on every stored week.'">
       <ng-container actions>
         <v-engine-guide-btn [(open)]="about" />
+        <a class="btn ghost" routerLink="/kpi-engine/groups">KPI groups</a>
+        <a class="btn" routerLink="/kpi-engine/kpis/new">New KPI</a>
         <button class="btn primary" type="button" (click)="parity()" [disabled]="busy()">{{ busy() ? 'Checking every week…' : 'Run parity check' }}</button>
       </ng-container>
       <v-engine-guide page="kpis" [(open)]="about" />
@@ -113,12 +137,13 @@ function parityChip(p: { weeks: number; matches: number } | null | undefined): {
                 @for (k of g.items; track k.definition.code) {
                   <tr class="link" (click)="open(k.definition.code)">
                     <td><a [routerLink]="['/kpi-engine/kpis', k.definition.code]" (click)="$event.stopPropagation()"><code class="k">{{ k.definition.code }}</code></a>
-                      {{ k.definition.name }}</td>
+                      {{ k.definition.name }}@if (k.definition.custom) { <span class="chip info" title="Created in the KPI Engine: calculated by its formula only">created</span> }</td>
                     <td><span class="faint">{{ k.definition.aggregation }}</span> · {{ k.definition.unit }}
                       @if (k.datasetKey) { <span class="faint"> · </span><code>{{ k.datasetKey }}</code> } @else if (k.mode !== 'rows') { <span class="faint"> · {{ k.mode }}</span> }</td>
                     <td>v{{ k.publishedVersion ?? '—' }}@if (k.hasDraft) { <span class="chip info">draft</span> }</td>
-                    <td>@let c = chip(k); <span class="chip" [class]="c.kind" [title]="k.parity ? 'Checked ' + (k.parity.checkedAt | date:'d MMM y, HH:mm') : ''">{{ c.text }}</span></td>
-                    <td class="faint">{{ k.definition.engine === 'code' ? 'Built-in code' : 'KPI Engine formula' }}</td>
+                    <td>@if (k.definition.custom) { <span class="faint" title="A created KPI has no built-in calculation to compare with">—</span> }
+                      @else { @let c = chip(k); <span class="chip" [class]="c.kind" [title]="k.parity ? 'Checked ' + (k.parity.checkedAt | date:'d MMM y, HH:mm') : ''">{{ c.text }}</span> }</td>
+                    <td class="faint">{{ k.definition.custom && !k.publishedVersion ? 'No value until published' : k.definition.engine === 'code' ? 'Built-in code' : 'KPI Engine formula' }}</td>
                   </tr>
                 }
               </tbody>
@@ -138,11 +163,13 @@ export class KpiFormulasPage {
   res = apiResource<FormulaListItem[]>(() => 'kpi/formulas');
   fresh = signal<FormulaListItem[] | null>(null);
   list = computed(() => this.fresh() ?? this.res.value() ?? []);
-  groups = computed(() => Object.entries(GROUPS).map(([key, label]) => ({ key, label, items: this.list().filter(k => k.definition.group === key) })).filter(g => g.items.length));
+  private kpiGroups = inject(KpiGroups);
+  groups = computed(() => this.kpiGroups.ordered(this.list().map(k => k.definition.group))
+    .map(key => ({ key, label: this.kpiGroups.label(key), items: this.list().filter(k => k.definition.group === key) })).filter(g => g.items.length));
   busy = signal(false);
   error = signal<string | null>(null);
   summary = computed(() => {
-    const l = this.list().filter(k => k.parity);
+    const l = this.list().filter(k => k.parity && !k.definition.custom);
     if (!l.length) return null;
     const bad = l.filter(k => k.parity!.matches !== k.parity!.weeks).length;
     // Only a mismatch is worth a notice; each row's chip already shows a match.
@@ -264,10 +291,11 @@ function paramValue(p: ParameterDto, text: string): unknown {
   template: `
     @let d = detail();
     <v-page [title]="d ? d.definition.code + ' · ' + d.definition.name : 'KPI formula'"
-      [purpose]="d ? (GROUPS[d.definition.group] ?? '') + ' · ' + d.definition.aggregation + ' · ' + d.definition.unit + (d.definition.better !== 'none' ? ' · ' + d.definition.better + ' is better' : '') : null">
+      [purpose]="d ? kpiGroups.label(d.definition.group) + ' · ' + d.definition.aggregation + ' · ' + d.definition.unit + (d.definition.better !== 'none' ? ' · ' + d.definition.better + ' is better' : '') : null">
       <ng-container actions>
         <v-engine-guide-btn [(open)]="about" />
         <a class="btn ghost" routerLink="/kpi-engine/kpis">← All KPIs</a>
+        @if (d) { <a class="btn" routerLink="/kpi-engine/kpis/new" [queryParams]="{ clone: d.definition.code }">Clone</a> }
         ${VIEW_SWITCH}
       </ng-container>
       <v-engine-guide page="kpi" [(open)]="about" />
@@ -436,6 +464,13 @@ function paramValue(p: ParameterDto, text: string): unknown {
                 @if (def(); as df) {
                   <div class="grid2">
                     <label class="field wide">Name <input [ngModel]="df.name" (ngModelChange)="patchDef({ name: $event })" /></label>
+                    @if (df.group !== undefined) {
+                      <label class="field">Group
+                        <select [ngModel]="df.group" (ngModelChange)="patchDef({ group: $event })">
+                          @for (g of kpiGroups.keys(); track g) { <option [value]="g">{{ kpiGroups.label(g) }}</option> }
+                        </select>
+                      </label>
+                    }
                     <label class="field">Unit <select [ngModel]="df.unit" (ngModelChange)="patchDef({ unit: $event })">@for (u of UNITS; track u) { <option [value]="u">{{ u }}</option> }</select></label>
                     <label class="field">Better <select [ngModel]="df.better" (ngModelChange)="patchDef({ better: $event })">@for (b of BETTERS; track b) { <option [value]="b">{{ b }}</option> }</select></label>
                     <label class="field wide">Method (as the dashboards explain it) <textarea rows="3" [ngModel]="df.method" (ngModelChange)="patchDef({ method: $event })"></textarea></label>
@@ -449,12 +484,20 @@ function paramValue(p: ParameterDto, text: string): unknown {
                         <span class="tg-state">{{ df.rolling ? 'On' : 'Off' }}</span>
                         <input type="checkbox" role="switch" class="switch" [ngModel]="df.rolling" (ngModelChange)="patchDef({ rolling: $event })" [attr.aria-checked]="df.rolling" />
                       </label>
-                      <p class="tg-note faint">The dashboards use the built-in setting for this, whichever calculation gives the value.</p>
+                      @if (!d.definition.custom) { <p class="tg-note faint">The dashboards use the built-in setting for this, whichever calculation gives the value.</p> }
                     </div>
                   </div>
+                  @if (d.definition.custom) {
+                    <p class="faint" style="font-size:12.5px">Created in the KPI Engine: the dashboards calculate it with its published formula{{ d.published ? '' : ' (none yet: it has no value until you publish one)' }}, whichever calculation <a routerLink="/kpi-engine/settings">Engine settings</a> chooses for the built-in KPIs.
+                      Last changed by {{ d.definition.updatedBy }}, {{ d.definition.updatedAt | date:'d MMM y, HH:mm' }}.</p>
+                  } @else {
                   <p class="faint" style="font-size:12.5px">The dashboards calculate it with {{ d.definition.engine === 'code' ? 'the built-in code' : 'this published formula' }} (<a routerLink="/kpi-engine/settings">Engine settings</a>).
                     Last changed by {{ d.definition.updatedBy }}, {{ d.definition.updatedAt | date:'d MMM y, HH:mm' }}.</p>
-                  @if (defDirty()) { <button class="btn primary" type="button" (click)="saveDef()" [disabled]="busy()">Save the definition</button> }
+                  }
+                  <div class="row">
+                    @if (defDirty()) { <button class="btn primary" type="button" (click)="saveDef()" [disabled]="busy()">Save the definition</button> }
+                    @if (d.definition.custom) { <span class="sp"></span><button class="btn danger" type="button" (click)="remove()" [disabled]="busy()">Delete {{ d.definition.code }}</button> }
+                  </div>
                 }
               </section>
               }
@@ -512,7 +555,7 @@ function paramValue(p: ParameterDto, text: string): unknown {
           <ng-template #previewCard>
             <section class="card" aria-label="Preview">
               <h2>Preview</h2>
-              <v-formula-preview [showRows]="view() === 'tabs'" [result]="preview()" [loading]="previewing()" [hospital]="hospital()" (hospitalChange)="pickHospital($event)" (weekChange)="weekId.set($event)" />
+              <v-formula-preview [showRows]="view() === 'tabs'" [compare]="!d.definition.custom" [result]="preview()" [loading]="previewing()" [hospital]="hospital()" (hospitalChange)="pickHospital($event)" (weekChange)="weekId.set($event)" />
               @if (d.parity; as p) {
                 <h3 class="ph">Parity check <span class="faint">({{ p.checkedAt | date:'d MMM y, HH:mm' }})</span></h3>
                 <p>@let c = chip(p); <span class="chip" [class]="c.kind">{{ c.text }}</span></p>
@@ -528,24 +571,9 @@ function paramValue(p: ParameterDto, text: string): unknown {
   styles: STYLES + `
     .ph { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); margin: 18px 0 8px; }
 ${VIEW_STYLES}
-    .toggles { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
-    .tg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 12px 14px; cursor: pointer;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--surface-solid); transition: border-color var(--fast), background var(--fast); }
-    .tg-row:hover { border-color: var(--border-strong); }
-    .tg-row.on { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); }
-    .tg-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-    .tg-title { font-weight: 650; font-size: 13.5px; color: var(--text); }
-    .tg-desc { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
-    .tg-state { font-size: 12px; font-weight: 650; color: var(--text-3); min-width: 22px; text-align: right; }
-    .tg-row.on .tg-state { color: var(--accent-strong); }
-    .tg-row input.switch { flex: none; box-sizing: border-box; appearance: none; -webkit-appearance: none; width: 38px; height: 22px; min-height: 0; padding: 0; margin: 0; border-radius: 99px; cursor: pointer;
-      background: var(--surface-3); border: 1px solid var(--border-strong); position: relative; box-shadow: none; transition: background var(--fast), border-color var(--fast); }
-    .tg-row input.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
-      box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--fast); }
-    .tg-row input.switch:checked { background: var(--accent); border-color: var(--accent); }
-    .tg-row input.switch:checked::after { transform: translateX(16px); }
-    .tg-row input.switch:focus-visible { outline: none; box-shadow: var(--ring); }
-    .tg-note { font-size: 12px; margin: 2px 2px 0; }
+${TOGGLE_STYLES}
+    .btn.danger { color: var(--bad); }
+    .row .sp { flex: 1; }
     .params .pg { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 16px 0 6px; display: inline-flex; gap: 8px; align-items: center; }
     .params .pg .cnt { background: var(--surface-3); color: var(--text-2); border-radius: 99px; padding: 1px 8px; font-size: 11px; letter-spacing: 0; }
     .params .none { font-size: 13px; margin: 0 0 4px; }
@@ -591,7 +619,8 @@ ${VIEW_STYLES}
 export class KpiFormulaEditorPage extends EditorBase {
   about = false;
   private route = inject(ActivatedRoute);
-  readonly GROUPS = GROUPS;
+  private router = inject(Router);
+  readonly kpiGroups = inject(KpiGroups);
   readonly MODES = MODES;
   readonly UNITS = UNITS;
   readonly BETTERS = BETTERS;
@@ -654,6 +683,9 @@ export class KpiFormulaEditorPage extends EditorBase {
 
   constructor() {
     super();
+    // A note from the page that sent us here (New KPI, Clone).
+    const sent = this.router.getCurrentNavigation()?.extras.state?.['notice'];
+    if (typeof sent === 'string') this.notice.set(sent);
     effect(() => { const d = this.res.value(); if (d) untracked(() => this.load(d)); });
     effect(() => {
       const f = this.f(), code = this.code(), hospital = this.hospital(), weekId = this.weekId(), pd = this.paramDraft();
@@ -671,8 +703,8 @@ export class KpiFormulaEditorPage extends EditorBase {
     this.f.set(v ? { ...v.formula } : { mode: 'rows', datasetKey: null, filterExpr: null, numeratorExpr: null, denominatorExpr: null, valueExpr: null,
       minExpr: null, minInclusive: true, maxExpr: null, maxInclusive: true, detailTemplate: null, notes: null });
     this.snapshot();
-    const { name, unit, better, method, sourceText, rolling } = d.definition;
-    this.def.set({ name, unit, better, method, sourceText, rolling });
+    const { name, unit, better, method, sourceText, rolling, group } = d.definition;
+    this.def.set(d.definition.custom ? { name, unit, better, method, sourceText, rolling, group } : { name, unit, better, method, sourceText, rolling });
     this.defSaved.set(JSON.stringify(this.def()));
   }
 
@@ -712,9 +744,22 @@ export class KpiFormulaEditorPage extends EditorBase {
   async publish(): Promise<void> {
     if (this.dirty() && !await this.saveDraft()) return;
     const d = this.detail()!;
+    const custom = d.definition.custom;
     if (!await this.ask.ask({ title: `Publish ${d.definition.code} v${d.draft?.version}?`, ok: 'Publish',
-      message: `The draft becomes the current version of this formula and the earlier version moves to History. ${this.dashboards}` })) return;
-    this.reload(await this.run(() => firstValueFrom(this.api.post<FormulaDetail>(`kpi/formulas/${this.code()}/publish`, {})), this.source.live() ? 'Published. The dashboards were recalculated with it.' : 'Published. Run the parity check on the KPI list to compare it on every week.'));
+      message: `The draft becomes the current version of this formula and the earlier version moves to History. `
+        + (custom ? 'This KPI is calculated by its formula, so every week is recalculated and the dashboards show its new figures.' : this.dashboards) })) return;
+    this.reload(await this.run(() => firstValueFrom(this.api.post<FormulaDetail>(`kpi/formulas/${this.code()}/publish`, {})),
+      custom || this.source.live() ? 'Published. The dashboards were recalculated with it.' : 'Published. Run the parity check on the KPI list to compare it on every week.'));
+  }
+
+  /** Delete a KPI created in the KPI Engine (built-in KPIs cannot be). */
+  async remove(): Promise<void> {
+    const d = this.detail();
+    if (!d?.definition.custom) return;
+    if (!await this.ask.ask({ title: `Delete ${d.definition.code}?`, ok: `Delete ${d.definition.code}`, danger: true, typeToConfirm: d.definition.code,
+      message: `${d.definition.name}: its formula and every version of it, its baselines and targets and its tiles on the dashboards are removed, and every week is recalculated without it. This cannot be undone.` })) return;
+    const ok = await this.run(() => firstValueFrom(this.api.delete(`kpi/formulas/${d.definition.code}`)).then(() => true), null);
+    if (ok) { this.snapshot(); this.defSaved.set(JSON.stringify(this.def())); void this.router.navigate(['/kpi-engine/kpis']); }
   }
 
   async discard(): Promise<void> {
@@ -1130,7 +1175,7 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
 };
 
 const KIND_LABELS: Record<string, string> = {
-  source: 'Source', formula: 'Formula', dataset: 'Dataset', parameters: 'Parameters', parameter: 'Parameter', definition: 'Definition', import: 'Import',
+  source: 'Source', formula: 'Formula', dataset: 'Dataset', parameters: 'Parameters', parameter: 'Parameter', definition: 'Definition', import: 'Import', kpi: 'KPI', dashboard: 'Dashboard', group: 'KPI group',
 };
 
 /** The KPI Engine's settings: which calculation the dashboards use for the KPI values. Switching recalculates every stored week. */
@@ -1243,7 +1288,7 @@ const KIND_LABELS: Record<string, string> = {
                       <td class="nowrap">{{ e.at | date:'d MMM y, HH:mm' }}</td>
                       <td>{{ e.by }}</td>
                       <td>@if (e.subject) {
-                          @if (e.kind === 'formula' || e.kind === 'definition') { <a class="mono" [routerLink]="['/kpi-engine/kpis', e.subject]">{{ e.subject }}</a>: }
+                          @if (e.kind === 'formula' || e.kind === 'definition' || e.kind === 'kpi') { <a class="mono" [routerLink]="['/kpi-engine/kpis', e.subject]">{{ e.subject }}</a>: } @else if (e.kind === 'group') { <a routerLink="/kpi-engine/groups">{{ e.subject || 'Groups' }}</a>: }
                           @else if (e.kind === 'dataset') { <a class="mono" [routerLink]="['/kpi-engine/datasets', e.subject]">{{ e.subject }}</a>: }
                           @else { <span class="mono">{{ e.subject }}</span>: }
                         }

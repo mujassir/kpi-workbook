@@ -65,6 +65,10 @@ nothing existing is changed. The change log starts empty: it records changes fro
 (last changed, published, last sign-in) are now sent as UTC, so pages show them in the viewer's local time; the times
 from the hospital files are unchanged.
 
+The update that brought **created and cloned KPIs**, **Edit KPI widgets** on the dashboards and **KPI groups** adds two
+tables, `KpiDashboardLayouts` and `KpiGroups`; nothing existing is changed. The groups start as A to D with the names the
+dashboards already showed, and every dashboard page shows its usual KPI widgets until a group admin edits them.
+
 ## PUT, PATCH and DELETE (WebDAV)
 
 The API uses PUT, PATCH and DELETE (users, settings, weeks). When the IIS **WebDAV Publishing** feature is installed, its module and handler catch PUT and DELETE first and answer 405 Method Not Allowed (or 401), so saving settings or deleting a week or user fails.

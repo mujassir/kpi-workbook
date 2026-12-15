@@ -11,7 +11,19 @@ public static class KpiCatalog
     /// <param name="Unit">% · days · min · hours · count.</param>
     /// <param name="Better">higher · lower · none (no direction: a volume or a duration).</param>
     /// <param name="Agg">How hospitals add up to the group: rate (Σ numerators ÷ Σ denominators) · mean (Σ values ÷ Σ n) · median (of every value) · count (Σ).</param>
-    public sealed record Def(string Code, string Group, string Name, string Unit, string Better, string Agg, string Method, string Source);
+    /// <param name="Custom">A KPI created in the KPI Engine (not built in): always calculated by its published formula.</param>
+    /// <param name="CustomRolling">A created KPI's own 4-week rolling setting (built-in KPIs use <see cref="Rolling"/>).</param>
+    public sealed record Def(string Code, string Group, string Name, string Unit, string Better, string Agg, string Method, string Source,
+        bool Custom = false, bool CustomRolling = false);
+
+    /// <summary>Whether the KPI shows a 4-week rolling value.</summary>
+    public static bool IsRolling(Def d) => d.Custom ? d.CustomRolling : Rolling.Contains(d.Code);
+
+    /// <summary>Whether the code is one of the built-in KPIs.</summary>
+    public static bool IsBuiltIn(string code) => All.Any(d => string.Equals(d.Code, code, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The built-in KPIs, then the ones created in the KPI Engine.</summary>
+    public static IReadOnlyList<Def> With(IReadOnlyList<Def>? custom) => custom is { Count: > 0 } ? [.. All, .. custom] : All;
 
     public const string Adm = "Consolidated Admission Requests", Appr = "Approval Desk report", Canc = "Same-day cancellation form", Ssi = "SSI Report";
     /// <summary>The intra-op source: the SSI report of the week; the admissions file only for weeks with no SSI report.</summary>
@@ -78,11 +90,6 @@ public static class KpiCatalog
         new("D6", "D", "No-show rate", "%", "lower", "rate",
             "Same-day cancellations with reason Patient no-show ÷ (cases performed + same-day cancellations)", Canc),
     ];
-
-    public static readonly Dictionary<string, string> GroupNames = new()
-    {
-        ["A"] = "Headline KPIs", ["B"] = "Data quality", ["C"] = "Intra-op KPIs", ["D"] = "Supporting KPIs",
-    };
 
     /// <summary>KPIs shown with a 4-week rolling value (the specification's frequency column).</summary>
     public static readonly string[] Rolling = ["A6", "A7", "A8", "D6"];

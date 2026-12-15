@@ -429,7 +429,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             await db.KpiApprovalRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct),
             await db.KpiCancellationRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct),
             await db.KpiSsiRows.AsNoTracking().Where(x => x.WeekId == id).OrderBy(x => x.RowNo).ToListAsync(ct));
-        var bytes = KpiExcelExport.Build(result, await ComparisonAsync(id, ct), await TrendsAsync(result.Week.Hospital.Slug, ct), inputs);
+        var bytes = KpiExcelExport.Build(result, await ComparisonAsync(id, ct), await TrendsAsync(result.Week.Hospital.Slug, ct), inputs,
+            await KpiFormulaService.GroupNamesAsync(db, ct));
         return (bytes, $"OR Performance - {result.Week.Hospital.Name} - {SafeName(result.Week.Title)}.xlsx");
     }
 
@@ -438,7 +439,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     {
         var g = await GroupAsync(weekStart, ct);
         if (g.WeekStart is null) throw AppError.NotFound("A week");
-        return (KpiExcelExport.BuildGroup(g), $"OR Performance - Group - {g.WeekStart}.xlsx");
+        return (KpiExcelExport.BuildGroup(g, await KpiFormulaService.GroupNamesAsync(db, ct)), $"OR Performance - Group - {g.WeekStart}.xlsx");
     }
 
     private static string SafeName(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '-' : c)).Trim();
@@ -456,6 +457,9 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     }
 
     // ── Comparison, trends and the group ─────────────────────────────────────
+
+    /// <summary>Every KPI: the built-in ones, then those created in the KPI Engine.</summary>
+    public async Task<IReadOnlyList<KpiCatalog.Def>> KpisAsync(CancellationToken ct) => KpiCatalog.With(await KpiFormulaStore.CustomKpisAsync(db, ct));
 
     private sealed record Stored(KpiWeek Week, string Status, Dictionary<string, double?> Kpis, Dictionary<string, KpiAgg> Aggs);
 
@@ -485,12 +489,12 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var prev = i > 0 ? all[i - 1] : null;
         var last8 = all.Take(i + 1).TakeLast(8).ToList();
         var window = all.Where(s => s.Week.WeekStart > me.Week.WeekStart.AddDays(-28) && s.Week.WeekStart <= me.Week.WeekStart).ToList();
-        var rows = KpiCatalog.All.Select(d =>
+        var rows = (await KpisAsync(ct)).Select(d =>
         {
             var v = me.Kpis.GetValueOrDefault(d.Code);
             var p = prev?.Kpis.GetValueOrDefault(d.Code);
             double? change = v is { } a && p is { } b ? a - b : null;
-            double? rolling = KpiCatalog.Rolling.Contains(d.Code) ? RateOrNull(d, KpiAgg.Combine(d.Agg, window.Select(s => s.Aggs.GetValueOrDefault(d.Code)))) : null;
+            double? rolling = KpiCatalog.IsRolling(d) ? RateOrNull(d, KpiAgg.Combine(d.Agg, window.Select(s => s.Aggs.GetValueOrDefault(d.Code)))) : null;
             return new KpiCompare(d.Code, v, p, change, Direction(d.Better, change), rolling, last8.Select(s => s.Kpis.GetValueOrDefault(d.Code)).ToList());
         }).ToList();
         return new KpiWeekComparison(id, prev is null ? null : new KpiWeekRef(prev.Week.Id, prev.Week.Title), rows);
@@ -504,7 +508,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var targets = await TargetsAsync(h.Id, ct);
         var weeks = await StoredAsync(h.Id, ct);
         return new KpiTrends(Ref(h),
-            KpiCatalog.All.Select(d => new KpiTrendSeries(d.Code, d.Group, d.Name, d.Unit, d.Better, targets.GetValueOrDefault(d.Code).Baseline, targets.GetValueOrDefault(d.Code).Target)).ToList(),
+            (await KpisAsync(ct)).Select(d => new KpiTrendSeries(d.Code, d.Group, d.Name, d.Unit, d.Better, targets.GetValueOrDefault(d.Code).Baseline, targets.GetValueOrDefault(d.Code).Target)).ToList(),
             weeks.Select(w => new KpiTrendWeek(w.Week.Id, w.Week.Title, w.Week.WeekStart.ToString("yyyy-MM-dd"), w.Kpis)).ToList());
     }
 
@@ -529,7 +533,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             v is null ? "nodata" : target is null || d.Better == "none" ? "none" : (d.Better == "higher" ? v >= target : v <= target) ? "on" : "off";
         int? Basis(KpiCatalog.Def d, KpiAgg? a) => a is null ? null : d.Agg switch { "rate" => (int)a.Den, "mean" => a.N, "median" => a.Samples?.Length ?? 0, _ => (int)a.Sum };
 
-        var rows = KpiCatalog.All.Select(d =>
+        var rows = (await KpisAsync(ct)).Select(d =>
         {
             var cells = new Dictionary<string, KpiGroupCell>();
             foreach (var h in hospitals)
@@ -580,7 +584,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var (rejCats, cxCats, cxRules) = await MappingAsync(ct);
         return new KpiSettings(h?.Slug,
             clinics.Where(c => c.List == "A").Select(c => c.Name).ToList(), clinics.Where(c => c.List == "B").Select(c => c.Name).ToList(),
-            KpiCatalog.All.Select(d =>
+            (await KpisAsync(ct)).Select(d =>
             {
                 var g = group.GetValueOrDefault(d.Code);
                 if (h is null) return new KpiTargetDto(d.Code, d.Group, d.Name, d.Unit, d.Better, g?.Baseline, g?.Target);
@@ -676,7 +680,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             {
                 var hid = h?.Id;
                 var existing = await db.KpiTargets.Where(t => t.HospitalId == hid).ToListAsync(ct);
-                foreach (var t in targets.Where(t => KpiCatalog.All.Any(d => d.Code == t.Code)))
+                var codes = (await KpisAsync(ct)).Select(d => d.Code).ToHashSet();
+                foreach (var t in targets.Where(t => codes.Contains(t.Code)))
                 {
                     var row = existing.FirstOrDefault(e => e.Code == t.Code);
                     if (row is null) db.KpiTargets.Add(row = new KpiTarget { Id = Guid.NewGuid(), Code = t.Code, HospitalId = hid });
@@ -769,6 +774,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     /// <summary>First start: fill the settings from defaults.json when the database has none. The roster goes to the first hospital.</summary>
     public async Task SeedAsync(CancellationToken ct)
     {
+        await KpiFormulaService.SeedGroupsAsync(db, ct);
         await SeedMappingAsync(ct);
         if (await db.KpiClinics.AnyAsync(ct) || await db.KpiTargets.AnyAsync(ct)) return;
         var d = Defaults.Load();
@@ -863,9 +869,14 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var ssi = (await db.KpiSsiRows.AsNoTracking().Where(r => ids.Contains(r.WeekId)).OrderBy(r => r.RowNo).ToListAsync(ct))
             .Select(r => new SsiRow(r, startOf[r.WeekId])).ToList();
         var byWeek = pool.GroupBy(p => p.Row.WeekId).ToDictionary(g => g.Key, g => g.ToList());
-        // Engine settings: with the KPI Engine as the calculation source, the published formulas give the KPI values.
-        var formulas = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine ? await KpiFormulaStore.PublishedAsync(db, ct) : null;
-        var engine = formulas is null ? null : new FormulaEngine(formulas.Datasets, formulas.Parameters, new FormulaHospital(cfg, pool, ssi));
+        // Engine settings: with the KPI Engine as the calculation source, the published formulas give the KPI values. The KPIs
+        // created in the KPI Engine have no built-in calculation: their published formulas give their values whatever the source.
+        var live = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine;
+        var formulas = live || cfg.Custom is { Count: > 0 } ? await KpiFormulaStore.PublishedAsync(db, ct) : null;
+        var applied = formulas is null ? null : live ? formulas.Formulas
+            : formulas.Formulas.Where(f => cfg.Custom!.Any(d => string.Equals(d.Code, f.Key, StringComparison.OrdinalIgnoreCase)))
+                .ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
+        var engine = applied is not { Count: > 0 } ? null : new FormulaEngine(formulas!.Datasets, formulas.Parameters, new FormulaHospital(cfg, pool, ssi));
         foreach (var week in weeks)
         {
             KpiWeekResult result;
@@ -880,12 +891,10 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                 var approvals = await db.KpiApprovalRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct);
                 var cancellations = await db.KpiCancellationRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct);
                 result = KpiCalculator.Calculate(week, byWeek.GetValueOrDefault(week.Id) ?? [], pool, ssi, approvals, cancellations, Entries(week), cfg);
+                if (live) codedKpis = JsonSerializer.Serialize(result.Kpis, Json);
                 if (engine is not null)
-                {
-                    codedKpis = JsonSerializer.Serialize(result.Kpis, Json);
                     result = WithFormulas(result, engine.Week(new FormulaWeekInputs(week, byWeek.GetValueOrDefault(week.Id) ?? [], approvals, cancellations, Entries(week))),
-                        formulas!.Formulas, cfg);
-                }
+                        applied!, cfg);
             }
             var metrics = JsonSerializer.Serialize(new
             {
@@ -925,7 +934,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var values = KpiCalculator.Values(cfg, aggs);
         var checks = coded.Checks;
         if (failed.Count > 0)
-            checks = [.. checks, new KpiCheck("KPI Engine formulas", $"{failed.Count} could not be calculated: built-in value used", "LOOK", string.Join(" · ", failed))];
+            checks = [.. checks, new KpiCheck("KPI Engine formulas", $"{failed.Count} could not be calculated: built-in value used (no value for a KPI created in the KPI Engine)", "LOOK", string.Join(" · ", failed))];
         return coded with { Week = coded.Week with { Kpis = values.ToDictionary(v => v.Code, v => v.Value) }, Kpis = values, Checks = checks };
     }
 
@@ -970,7 +979,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var (rejCats, cxCats, cxRules) = await MappingAsync(ct);
         return new KpiCalculator.Config(Ref(h), clinics.Where(c => c.List == "A").Select(c => c.Name).ToList(), clinics.Where(c => c.List == "B").Select(c => c.Name).ToList(),
             surgeons, await TargetsAsync(h.Id, ct), rules, new KpiCalculator.Ops(h.CapacityHours),
-            rejCats, cxCats, cxRules);
+            rejCats, cxCats, cxRules, await KpiFormulaStore.CustomKpisAsync(db, ct));
     }
 
     // ── Files ────────────────────────────────────────────────────────────────

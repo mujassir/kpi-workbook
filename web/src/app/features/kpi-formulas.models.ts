@@ -18,8 +18,25 @@ export interface FormulaEdit {
 export interface DefinitionDto {
   code: string; group: string; name: string; unit: string; better: string; aggregation: string; method: string; sourceText: string;
   rolling: boolean; sortOrder: number; engine: string; edited: boolean; updatedBy: string; updatedAt: string;
+  /** Created in the KPI Engine (not built in): calculated by its published formula, and can be deleted. */
+  custom: boolean;
 }
-export type DefinitionEdit = Pick<DefinitionDto, 'name' | 'unit' | 'better' | 'method' | 'sourceText' | 'rolling'>;
+/** group moves a created KPI to another group (built-in KPIs stay in theirs). */
+export type DefinitionEdit = Pick<DefinitionDto, 'name' | 'unit' | 'better' | 'method' | 'sourceText' | 'rolling'> & { group?: string };
+/** A KPI to create; cloneFrom copies that KPI's formula into its draft (and, with copyTargets, its baselines and targets). */
+export interface NewKpi { code: string; group: string; aggregation: string; definition: DefinitionEdit; cloneFrom: string | null; copyTargets: boolean; }
+export const AGGREGATIONS: { value: string; label: string; help: string }[] = [
+  { value: 'rate', label: 'Rate', help: 'A share: numerator ÷ denominator. Hospitals and weeks add up as Σ numerators ÷ Σ denominators.' },
+  { value: 'mean', label: 'Mean', help: 'An average of values (e.g. days or minutes). Hospitals add up as Σ values ÷ Σ n.' },
+  { value: 'median', label: 'Median', help: 'The middle of the values. Hospitals add up as the median of every value.' },
+  { value: 'count', label: 'Count', help: 'A number of rows. Hospitals add up as a sum.' },
+];
+/** The next free code of a group: A10 after A9. */
+export function suggestCode(group: string, codes: string[]): string {
+  const re = new RegExp(`^${group}(\\d+)$`, 'i');
+  const max = codes.reduce((m, c) => { const x = re.exec(c); return x ? Math.max(m, Number(x[1])) : m; }, 0);
+  return `${group}${max + 1}`;
+}
 
 export interface ParityMismatch { hospital: string; week: string; weekId: string; formula: number | null; coded: number | null; formulaBasis: number | null; codedBasis: number | null; error: string | null; }
 export interface ParityDto { checkedAt: string; weeks: number; matches: number; mismatches: ParityMismatch[]; }

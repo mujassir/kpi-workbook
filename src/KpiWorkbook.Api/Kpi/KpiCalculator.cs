@@ -53,7 +53,12 @@ public static class KpiCalculator
 
     public sealed record Config(KpiHospitalRef Hospital, IReadOnlyList<string> ClinicsA, IReadOnlyList<string> ClinicsB, IReadOnlyList<KpiSurgeon> Surgeons,
         IReadOnlyDictionary<string, (double? Baseline, double? Target)> Targets, IReadOnlyList<KpiRuleDto> RejectionRules, Ops Ops,
-        IReadOnlyList<string> RejectionCategories, IReadOnlyList<KpiCategoryDto> CancellationCategories, IReadOnlyList<KpiRuleDto> CancellationRules);
+        IReadOnlyList<string> RejectionCategories, IReadOnlyList<KpiCategoryDto> CancellationCategories, IReadOnlyList<KpiRuleDto> CancellationRules,
+        IReadOnlyList<KpiCatalog.Def>? Custom = null)
+    {
+        /// <summary>Every KPI of the week: the built-in ones, then those created in the KPI Engine.</summary>
+        public IReadOnlyList<KpiCatalog.Def> Kpis => KpiCatalog.With(Custom);
+    }
 
     /// <summary>Text for matching a remark to a rule: invisible characters dropped, spaces collapsed, upper case.</summary>
     public static string RemarkKey(string? s) => s is null ? "" : Norm(Regex.Replace(s, @"[​-‍﻿]", "").Replace(' ', ' '));
@@ -619,7 +624,7 @@ public static class KpiCalculator
     }
 
     /// <summary>Every KPI of the catalog from its aggregate, with its target and status.</summary>
-    public static List<KpiValue> Values(Config cfg, Dictionary<string, (KpiAgg Agg, string? Detail)> aggs) => KpiCatalog.All.Select(d =>
+    public static List<KpiValue> Values(Config cfg, Dictionary<string, (KpiAgg Agg, string? Detail)> aggs) => cfg.Kpis.Select(d =>
     {
         var (agg, detail) = aggs.TryGetValue(d.Code, out var x) ? x : (new KpiAgg(d.Agg), null);
         var v = agg.Value;
@@ -639,7 +644,7 @@ public static class KpiCalculator
     public static KpiWeekResult Imported(KpiWeek week, Config cfg, IReadOnlyDictionary<string, double?> values)
     {
         var aggs = new Dictionary<string, (KpiAgg Agg, string? Detail)>();
-        foreach (var d in KpiCatalog.All)
+        foreach (var d in cfg.Kpis)
         {
             if (values.GetValueOrDefault(d.Code) is not { } v) continue;
             aggs[d.Code] = (d.Agg switch

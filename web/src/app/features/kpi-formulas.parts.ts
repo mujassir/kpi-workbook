@@ -213,9 +213,13 @@ export class ExprInput {
           <div class="pv-v"><span class="faint">This formula</span><strong>{{ fmt(r.value) }}</strong>
             @if (r.numerator !== null) { <span class="faint">{{ r.numerator | number:'1.0-2' }} ÷ {{ r.denominator | number:'1.0-2' }}</span> }
             @else if (r.basis !== null) { <span class="faint">n = {{ r.basis }}</span> }</div>
+          @if (compare()) {
           <div class="pv-v"><span class="faint">Built-in code</span><strong>{{ fmt(r.coded?.value) }}</strong>
             @if (r.coded?.numerator !== null && r.coded?.numerator !== undefined) { <span class="faint">{{ r.coded!.numerator }} ÷ {{ r.coded!.denominator }}</span> }
             @else if (r.coded?.basis !== null && r.coded?.basis !== undefined) { <span class="faint">n = {{ r.coded!.basis }}</span> }</div>
+          } @else {
+          <div class="pv-v"><span class="faint">Built-in code</span><span class="faint">None: a KPI created in the KPI Engine is calculated by its formula only.</span></div>
+          }
           <div class="pv-m">
             @if (r.match === true) { <span class="chip good">Same as the built-in code</span> }
             @else if (r.match === false) { <span class="chip warn">Differs from the built-in code</span> }
@@ -226,19 +230,19 @@ export class ExprInput {
 
         @if (r.series.length > 1) {
           <h3>Last {{ r.series.length }} weeks</h3>
-          <svg class="pv-chart" [attr.viewBox]="'0 0 ' + W + ' ' + H" role="img" aria-label="This formula and the built-in code's value, week by week">
-            <polyline class="coded" [attr.points]="line(r.series, 'coded')" />
+          <svg class="pv-chart" [attr.viewBox]="'0 0 ' + W + ' ' + H" role="img" [attr.aria-label]="compare() ? 'This formula and the built-in code, week by week' : 'This formula, week by week'">
+            @if (compare()) { <polyline class="coded" [attr.points]="line(r.series, 'coded')" /> }
             <polyline class="draft" [attr.points]="line(r.series, 'value')" />
             @for (p of r.series; track p.weekId; let i = $index) {
               <circle [attr.cx]="x(i, r.series.length)" [attr.cy]="y(p.value, r.series)" r="3" [class.off]="!p.match" />
             }
           </svg>
-          <p class="legend"><span class="sw draft"></span>This formula <span class="sw coded"></span>Built-in code</p>
+          <p class="legend"><span class="sw draft"></span>This formula @if (compare()) { <span class="sw coded"></span>Built-in code }</p>
           <table class="pv-t">
-            <thead><tr><th>Week</th><th class="n">Formula</th><th class="n">Built-in code</th><th></th></tr></thead>
+            <thead><tr><th>Week</th><th class="n">Formula</th>@if (compare()) { <th class="n">Built-in code</th> }<th></th></tr></thead>
             <tbody>@for (p of r.series; track p.weekId) {
-              <tr><td>{{ p.title }}</td><td class="n">{{ fmt(p.value) }}</td><td class="n">{{ fmt(p.coded) }}</td>
-                <td>@if (p.error) { <span class="chip bad" [title]="p.error">error</span> } @else if (p.match) { <span class="good">✓</span> } @else { <span class="warn">≠</span> }</td></tr>
+              <tr><td>{{ p.title }}</td><td class="n">{{ fmt(p.value) }}</td>@if (compare()) { <td class="n">{{ fmt(p.coded) }}</td> }
+                <td>@if (p.error) { <span class="chip bad" [title]="p.error">error</span> } @else if (!compare()) { } @else if (p.match) { <span class="good">✓</span> } @else { <span class="warn">≠</span> }</td></tr>
             }</tbody>
           </table>
         }
@@ -367,6 +371,8 @@ export class FormulaPreview {
   datasetOnly = input(false, { transform: booleanAttribute });
   /** Show the table of rows (the KPI editor hides it in side-by-side view). */
   showRows = input(true);
+  /** Compare with the built-in code (false for a KPI created in the KPI Engine, which has none). */
+  compare = input(true);
   hospitalChange = output<string>();
   weekChange = output<string>();
   allCols = false;

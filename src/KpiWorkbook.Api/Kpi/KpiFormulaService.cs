@@ -9,14 +9,18 @@ namespace KpiWorkbook.Api.Kpi;
 
 public sealed record FormulaEdit(string Mode, string? DatasetKey, string? FilterExpr, string? NumeratorExpr, string? DenominatorExpr, string? ValueExpr,
     string? MinExpr, bool MinInclusive, string? MaxExpr, bool MaxInclusive, string? DetailTemplate, string? Notes);
-public sealed record DefinitionEdit(string Name, string Unit, string Better, string Method, string SourceText, bool Rolling);
+/// <param name="Group">Moves a created KPI to another group; null keeps its group. Built-in KPIs stay in their group.</param>
+public sealed record DefinitionEdit(string Name, string Unit, string Better, string Method, string SourceText, bool Rolling, string? Group = null);
 public sealed record StepEdit(string Op, string? Expr, string? KeyExpr, string? OrderExpr, string? Alias, string? RefDataset, string? RefKeyExpr, string? Notes);
 public sealed record DatasetEdit(string Name, string? Description, string BaseKey, List<StepEdit> Steps);
 
 public sealed record FormulaVersionDto(Guid Id, int Version, string Status, FormulaEdit Formula, string CreatedBy, DateTime CreatedAt,
     string? PublishedBy, DateTime? PublishedAt, bool Seeded);
+/// <param name="Custom">Created in the KPI Engine (not built in): calculated by its published formula, and can be deleted.</param>
 public sealed record DefinitionDto(string Code, string Group, string Name, string Unit, string Better, string Aggregation, string Method, string SourceText,
-    bool Rolling, int SortOrder, string Engine, bool Edited, string UpdatedBy, DateTime UpdatedAt);
+    bool Rolling, int SortOrder, string Engine, bool Edited, string UpdatedBy, DateTime UpdatedAt, bool Custom = false);
+/// <summary>A KPI to create. CloneFrom: copy that KPI's formula (its draft, else its published version) into the new KPI's draft; CopyTargets: and its baselines and targets.</summary>
+public sealed record NewKpi(string Code, string Group, string Aggregation, DefinitionEdit Definition, string? CloneFrom = null, bool CopyTargets = false);
 /// <summary>The KPI Engine's settings page: which calculation is chosen, who chose it, and how ready the stored formulas are.</summary>
 public sealed record EngineConfigDto(string CalculationSource, string? UpdatedBy, DateTime? UpdatedAt, int Kpis, int Checked, int Matching, DateTime? LastCheckedAt);
 public sealed record EngineConfigEdit(string CalculationSource);
@@ -90,8 +94,16 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
     private static DatasetEdit ToEdit(KpiDataset d, IEnumerable<KpiDatasetStep> steps) => new(d.Name, d.Description, d.BaseKey,
         steps.OrderBy(s => s.Order).Select(s => new StepEdit(s.Op, s.Expr, s.KeyExpr, s.OrderExpr, s.Alias, s.RefDataset, s.RefKeyExpr, s.Notes)).ToList());
 
-    private static DefinitionDto ToDto(KpiDefinition d) => new(d.Code, d.Group, d.Name, d.Unit, d.Better, d.Aggregation, d.Method, d.SourceText, d.Rolling,
-        d.SortOrder, d.Engine, d.SeedHash != KpiFormulaSeed.HashOf(d), d.UpdatedBy, d.UpdatedAt);
+    private static DefinitionDto ToDto(KpiDefinition d)
+    {
+        var custom = !KpiCatalog.IsBuiltIn(d.Code);
+        return new(d.Code, d.Group, d.Name, d.Unit, d.Better, d.Aggregation, d.Method, d.SourceText, d.Rolling,
+            d.SortOrder, d.Engine, !custom && d.SeedHash != KpiFormulaSeed.HashOf(d), d.UpdatedBy, d.UpdatedAt, custom);
+    }
+
+    /// <summary>What the dashboards use for the KPI: its formula when the engine is the source or the KPI was created in the engine (a KPI not measured keeps the built-in "no data").</summary>
+    private static string EngineOf(KpiDefinition d, KpiFormula? published, bool live) =>
+        !KpiCatalog.IsBuiltIn(d.Code) ? "formula" : live && published is not null && published.Mode != FormulaOps.NotMeasured ? "formula" : "code";
 
     private Task<Dictionary<string, DatasetDef>> DatasetsAsync(IReadOnlyDictionary<string, DatasetEdit>? overrides, CancellationToken ct) =>
         KpiFormulaStore.DatasetsAsync(db, overrides, ct);
@@ -176,14 +188,14 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
         {
             var pub = formulas.FirstOrDefault(f => f.Code == d.Code && f.Status == Published);
             var draft = formulas.FirstOrDefault(f => f.Code == d.Code && f.Status == Draft);
-            // What the dashboards use for the KPI: its formula when the engine is the source (a KPI not measured keeps the built-in "no data").
-            var dto = ToDto(d) with { Engine = live && pub is not null && pub.Mode != FormulaOps.NotMeasured ? "formula" : "code" };
+            var dto = ToDto(d) with { Engine = EngineOf(d, pub, live) };
             return new FormulaListItem(dto, pub?.Version, draft is not null, (draft ?? pub)?.DatasetKey, (draft ?? pub)?.Mode ?? "", Parity(parity.GetValueOrDefault(d.Code)));
         }).ToList();
     }
 
     private async Task<KpiDefinition> DefinitionAsync(string code, CancellationToken ct) =>
-        await db.KpiDefinitions.FirstOrDefaultAsync(d => d.Code == code, ct) ?? throw AppError.NotFound($"KPI {code}");
+        await db.KpiDefinitions.FirstOrDefaultAsync(d => d.Code == code, ct)
+        ?? await db.KpiDefinitions.FirstOrDefaultAsync(d => d.Code.ToUpper() == code.ToUpper(), ct) ?? throw AppError.NotFound($"KPI {code}");
 
     public async Task<FormulaDetail> GetAsync(string code, CancellationToken ct)
     {
@@ -210,24 +222,127 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
         }
         var parity = await db.KpiParityResults.AsNoTracking().FirstOrDefaultAsync(p => p.Code == d.Code, ct);
         var live = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine;
-        var defDto = ToDto(d) with { Engine = live && pub is not null && pub.Mode != FormulaOps.NotMeasured ? "formula" : "code" };
+        var defDto = ToDto(d) with { Engine = EngineOf(d, pub, live) };
         return new FormulaDetail(defDto, pub is null ? null : ToDto(pub), draft is null ? null : ToDto(draft), versions.Select(ToDto).ToList(), chain, parameters, problems, Parity(parity), sources);
     }
 
     private static readonly string[] Units = ["%", "days", "min", "hours", "count"];
     private static readonly string[] Betters = ["higher", "lower", "none"];
+    public static readonly string[] Aggregations = ["rate", "mean", "median", "count"];
+
+    private static void CheckDefinition(DefinitionEdit? e)
+    {
+        if (e is null || string.IsNullOrWhiteSpace(e.Name)) throw AppError.Invalid("Give the KPI a name.");
+        if (!Units.Contains(e.Unit)) throw AppError.Invalid($"The unit is one of: {string.Join(", ", Units)}.");
+        if (!Betters.Contains(e.Better)) throw AppError.Invalid("Better is higher, lower or none.");
+    }
+
+    /// <summary>A KPI code: a letter, then letters, digits or _ (12 at most), in upper case.</summary>
+    public static string CleanCode(string? code)
+    {
+        var c = (code ?? "").Trim().ToUpperInvariant();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(c, "^[A-Z][A-Z0-9_]{0,11}$"))
+            throw AppError.Invalid("A KPI code starts with a letter, then letters, digits or _ (12 characters at most), e.g. A10.");
+        return c;
+    }
+
+    /// <summary>
+    /// Create a KPI (or clone one): its definition, and a draft formula (the cloned KPI's, else an empty one). It has a value once
+    /// its formula is published; it is calculated by that formula whichever calculation source Engine settings chooses.
+    /// </summary>
+    public async Task<FormulaDetail> CreateAsync(NewKpi n, string user, CancellationToken ct)
+    {
+        var code = CleanCode(n.Code);
+        var all = await db.KpiDefinitions.AsNoTracking().ToListAsync(ct);
+        if (KpiCatalog.IsBuiltIn(code) || all.Any(d => string.Equals(d.Code, code, StringComparison.OrdinalIgnoreCase)))
+            throw AppError.Invalid($"There is already a KPI {code}.");
+        var groups = await GroupKeysAsync(ct);
+        if (!groups.Contains(n.Group ?? "")) throw AppError.Invalid($"The group is one of: {string.Join(", ", groups)}.");
+        if (!Aggregations.Contains(n.Aggregation)) throw AppError.Invalid($"The aggregation is one of: {string.Join(", ", Aggregations)}.");
+        CheckDefinition(n.Definition);
+        KpiDefinition? from = null;
+        KpiFormula? fromFormula = null;
+        if (!string.IsNullOrWhiteSpace(n.CloneFrom))
+        {
+            from = await DefinitionAsync(n.CloneFrom.Trim(), ct);
+            fromFormula = await db.KpiFormulas.AsNoTracking().Where(f => f.Code == from.Code && f.Status != Archived)
+                .OrderByDescending(f => f.Status == Draft).FirstOrDefaultAsync(ct);
+        }
+        // Formula rows of an earlier KPI with this code (deleted) would clash with the new versions.
+        await db.KpiFormulas.Where(f => f.Code == code).ExecuteDeleteAsync(ct);
+        var now = DateTime.UtcNow;
+        var e = n.Definition;
+        db.KpiDefinitions.Add(new KpiDefinition
+        {
+            Code = code, Group = n.Group!, Name = e.Name.Trim(), Unit = e.Unit, Better = e.Better, Aggregation = n.Aggregation,
+            Method = e.Method?.Trim() ?? "", SourceText = e.SourceText?.Trim() ?? "", Rolling = e.Rolling,
+            SortOrder = all.Select(d => d.SortOrder).DefaultIfEmpty(0).Max() + 1, Engine = "formula", UpdatedBy = user, UpdatedAt = now,
+        });
+        var f = fromFormula is null ? new FormulaEdit(FormulaOps.Rows, null, null, null, null, null, null, true, null, true, null, null)
+            : ToEdit(fromFormula) with { Notes = $"Cloned from {from!.Code} v{fromFormula.Version}" + (string.IsNullOrWhiteSpace(fromFormula.Notes) ? "" : $". {fromFormula.Notes}") };
+        db.KpiFormulas.Add(new KpiFormula
+        {
+            Id = Guid.NewGuid(), Code = code, Version = 1, Status = Draft, Mode = f.Mode, DatasetKey = N(f.DatasetKey), FilterExpr = N(f.FilterExpr),
+            NumeratorExpr = N(f.NumeratorExpr), DenominatorExpr = N(f.DenominatorExpr), ValueExpr = N(f.ValueExpr), MinExpr = N(f.MinExpr), MinInclusive = f.MinInclusive,
+            MaxExpr = N(f.MaxExpr), MaxInclusive = f.MaxInclusive, DetailTemplate = N(f.DetailTemplate), Notes = N(f.Notes), CreatedBy = user, CreatedAt = now,
+        });
+        await db.KpiTargets.Where(t => t.Code == code).ExecuteDeleteAsync(ct);
+        var copied = 0;
+        if (from is not null && n.CopyTargets)
+        {
+            var targets = await db.KpiTargets.AsNoTracking().Where(t => t.Code == from.Code).ToListAsync(ct);
+            db.KpiTargets.AddRange(targets.Select(t => new KpiTarget { Id = Guid.NewGuid(), Code = code, HospitalId = t.HospitalId, Baseline = t.Baseline, Target = t.Target }));
+            copied = targets.Count;
+        }
+        Log("kpi", code, from is null ? $"Created the KPI: {e.Name.Trim()}"
+            : $"Created the KPI by cloning {from.Code}: {e.Name.Trim()}" + (copied > 0 ? " (with its targets)" : ""), user);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        return await GetAsync(code, ct);
+    }
+
+    /// <summary>
+    /// Delete a KPI created in the KPI Engine: its definition, formula versions, parity, targets and its place on the dashboards; every
+    /// week is calculated again without it. Built-in KPIs cannot be deleted.
+    /// </summary>
+    public async Task DeleteAsync(string code, string user, CancellationToken ct)
+    {
+        var d = await DefinitionAsync(code, ct);
+        if (KpiCatalog.IsBuiltIn(d.Code)) throw AppError.Invalid($"{d.Code} is a built-in KPI: it cannot be deleted.");
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.KpiFormulas.Where(f => f.Code == d.Code).ExecuteDeleteAsync(ct);
+        await db.KpiParityResults.Where(p => p.Code == d.Code).ExecuteDeleteAsync(ct);
+        await db.KpiTargets.Where(t => t.Code == d.Code).ExecuteDeleteAsync(ct);
+        await KpiDashboards.RemoveAsync(db, d.Code, ct);
+        db.KpiDefinitions.Remove(d);
+        Log("kpi", d.Code, $"Deleted the KPI: {d.Name}", user);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        db.ChangeTracker.Clear();
+        await kpi.RecalculateAllAsync(ct);
+    }
 
     public async Task<FormulaDetail> SaveDefinitionAsync(string code, DefinitionEdit e, string user, CancellationToken ct)
     {
         var d = await DefinitionAsync(code, ct);
-        if (string.IsNullOrWhiteSpace(e.Name)) throw AppError.Invalid("Give the KPI a name.");
-        if (!Units.Contains(e.Unit)) throw AppError.Invalid($"The unit is one of: {string.Join(", ", Units)}.");
-        if (!Betters.Contains(e.Better)) throw AppError.Invalid("Better is higher, lower or none.");
+        CheckDefinition(e);
+        var group = e.Group is { } g && !string.Equals(g, d.Group, StringComparison.OrdinalIgnoreCase) ? g : null;
+        if (group is not null)
+        {
+            if (KpiCatalog.IsBuiltIn(d.Code)) throw AppError.Invalid($"{d.Code} is a built-in KPI: it stays in group {d.Group}.");
+            group = (await GroupKeysAsync(ct)).FirstOrDefault(k => string.Equals(k, group, StringComparison.OrdinalIgnoreCase))
+                ?? throw AppError.Invalid($"There is no KPI group {group}.");
+            d.Group = group;
+        }
         var changed = DefinitionChanges(d, e);
+        if (group is not null) changed.Add("group");
         if (changed.Count > 0) Log("definition", d.Code, $"Edited the definition: {string.Join(", ", changed)}", user);
         (d.Name, d.Unit, d.Better, d.Method, d.SourceText, d.Rolling, d.UpdatedBy, d.UpdatedAt) =
             (e.Name.Trim(), e.Unit, e.Better, e.Method?.Trim() ?? "", e.SourceText?.Trim() ?? "", e.Rolling, user, DateTime.UtcNow);
         await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        // A created KPI's name, unit and direction are in every stored week's result: calculate them again.
+        if (changed.Count > 0 && !KpiCatalog.IsBuiltIn(d.Code)) await kpi.RecalculateAllAsync(ct);
         return await GetAsync(code, ct);
     }
 
@@ -427,11 +542,18 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
         return await EngineConfigAsync(ct);
     }
 
-    /// <summary>With the KPI Engine as the calculation source, a published change changes the dashboards: calculate every week again.</summary>
+    /// <summary>
+    /// A published change changes the dashboards when the KPI Engine is the calculation source, or when there are KPIs created in the
+    /// engine (always calculated by their formulas): calculate every week again then.
+    /// </summary>
     private async Task RecalculateIfLiveAsync(CancellationToken ct)
     {
-        if (await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine) await kpi.RecalculateAllAsync(ct);
+        if (await FormulasInUseAsync(ct)) await kpi.RecalculateAllAsync(ct);
     }
+
+    /// <summary>Whether the dashboards read any published formula: the engine is the source, or a KPI was created in the engine.</summary>
+    public async Task<bool> FormulasInUseAsync(CancellationToken ct) =>
+        await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine || (await KpiFormulaStore.CustomKpisAsync(db, ct)).Count > 0;
 
     // ── Parameters ───────────────────────────────────────────────────────────
 
@@ -612,7 +734,9 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
 
         var engine = new FormulaEngine(sets, parameters, fh);
         var ctx = engine.Week(await WeekInputsAsync(week, fh, ct));
-        var coded = await CodedAsync(week, ct);
+        // A KPI created in the engine has no built-in value to compare with (its stored value is its own published formula's).
+        var builtIn = formula is not null && KpiCatalog.IsBuiltIn(formula.Code);
+        var coded = builtIn ? await CodedAsync(week, ct) : null;
         var codedValue = formula is null ? null : coded?.FirstOrDefault(k => k.Code == formula.Code);
         PreviewCoded? codedDto = codedValue is null ? null : new PreviewCoded(codedValue.Value, codedValue.Numerator, codedValue.Denominator, codedValue.Basis, codedValue.Detail);
 
@@ -647,15 +771,15 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
             var series = new List<PreviewSeriesPoint>();
             foreach (var w in weeks.Where(w => !w.Imported).OrderByDescending(w => w.WeekStart).Take(Math.Clamp(r.Weeks ?? 8, 1, 26)).Reverse())
             {
-                var c = (await CodedAsync(w, ct))?.FirstOrDefault(k => k.Code == formula.Code);
+                var c = builtIn ? (await CodedAsync(w, ct))?.FirstOrDefault(k => k.Code == formula.Code) : null;
                 try
                 {
                     var v = w.Id == week.Id ? o.Value : engine.Week(await WeekInputsAsync(w, fh, ct)).Evaluate(formula).Value;
-                    series.Add(new PreviewSeriesPoint(w.Id, w.Title, w.WeekStart.ToString("yyyy-MM-dd"), v, c?.Value, Same(v, c?.Value), null));
+                    series.Add(new PreviewSeriesPoint(w.Id, w.Title, w.WeekStart.ToString("yyyy-MM-dd"), v, c?.Value, !builtIn || Same(v, c?.Value), null));
                 }
                 catch (FormulaException e) { series.Add(new PreviewSeriesPoint(w.Id, w.Title, w.WeekStart.ToString("yyyy-MM-dd"), null, c?.Value, false, e.Message)); }
             }
-            var match = codedValue is null ? (bool?)null : Same(o.Value, codedValue.Value) && Basis(o.Agg) == codedValue.Basis;
+            var match = !builtIn || codedValue is null ? (bool?)null : Same(o.Value, codedValue.Value) && Basis(o.Agg) == codedValue.Basis;
             return new PreviewResult(weekDto, weekDtos, o.Value,
                 o.Agg.Kind switch { "rate" => o.Agg.Num, "mean" => o.Agg.Sum, _ => null },
                 o.Agg.Kind switch { "rate" => o.Agg.Den, "mean" => o.Agg.N, _ => null },
@@ -688,7 +812,8 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
     /// </summary>
     public async Task<List<FormulaListItem>> ParityAsync(CancellationToken ct)
     {
-        var formulas = await PublishedFormulasAsync(ct);
+        // A KPI created in the engine has no built-in calculation to compare with.
+        var formulas = (await PublishedFormulasAsync(ct)).Where(f => KpiCatalog.IsBuiltIn(f.Key)).ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
         var sets = await DatasetsAsync(null, ct);
         var parameters = await ParametersAsync(null, ct);
         var tally = formulas.Keys.ToDictionary(k => k, _ => (Weeks: 0, Matches: 0, Mismatches: new List<ParityMismatch>()), StringComparer.OrdinalIgnoreCase);

@@ -3,9 +3,10 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, map } from 'rxjs';
+import { KpiGroups } from '../core/kpi-groups';
 import { Api } from '../core/api';
 import { Auth, Role, toApiError } from '../core/auth';
-import { CategoryDto, GROUP_NAMES, HospitalDto, RuleDto, Settings, SurgeonDto, TargetDto, UNCLASSIFIED, UserDto } from '../core/models';
+import { CategoryDto, HospitalDto, RuleDto, Settings, SurgeonDto, TargetDto, UNCLASSIFIED, UserDto } from '../core/models';
 import { HospitalStore } from '../core/hospital';
 import { apiResource } from '../core/resource';
 import { WeekStore } from '../core/week';
@@ -283,8 +284,10 @@ export class TargetsPage extends SettingsSection {
   about = signal(false);
   groupScope = true;
   targets: TargetDto[] = [];
-  groups = ['A', 'B', 'C', 'D'];
-  groupName = (g: string) => GROUP_NAMES[g] ?? g;
+  private kpiGroups = inject(KpiGroups);
+  /** The KPI groups in their order (KPI Engine → KPI groups). */
+  get groups(): string[] { return this.kpiGroups.keys(); }
+  groupName = (g: string) => this.kpiGroups.name(g);
   scopeName = () => this.hospitals.list.value()?.find(h => h.slug === this.scope())?.name ?? '';
   of = (g: string) => this.targets.filter(t => t.group === g);
   filled = (v: unknown) => v !== null && v !== undefined && String(v) !== '';

@@ -1,8 +1,10 @@
+import { KpiGroupsPage } from './features/kpi-groups';
 import { Routes } from '@angular/router';
 import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
 import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
 import { SettingsImportPage } from './features/settings-import';
 import { KpiDatasetEditorPage, KpiDatasetsPage, KpiFormulaEditorPage, KpiEngineConfigPage, KpiFormulasPage, KpiParametersPage } from './features/kpi-formulas';
+import { KpiNewPage } from './features/kpi-new';
 import { unsavedGuard } from './core/unsaved';
 import { CancellationRulesPage, ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
 import { NewWeekPage, WeekDetailsPage, WeeksPage } from './features/weeks';
@@ -16,12 +18,12 @@ export const routes: Routes = [
   {
     path: '', component: Shell, canActivate: [authGuard], children: [
       { path: '', pathMatch: 'full', redirectTo: 'dashboards/overview' },
-      { path: 'dashboards/overview', component: Dashboard, data: { view: 'overview' }, title: 'Overview · OR Performance Dashboard' },
-      { path: 'dashboards/opd', component: Dashboard, data: { view: 'opd' }, title: 'OPD to OR · OR Performance Dashboard' },
-      { path: 'dashboards/er', component: Dashboard, data: { view: 'er' }, title: 'ER to surgery · OR Performance Dashboard' },
-      { path: 'dashboards/booking', component: Dashboard, data: { view: 'booking' }, title: 'Booking · OR Performance Dashboard' },
-      { path: 'dashboards/intra-op', component: Dashboard, data: { view: 'intraop' }, title: 'Intra-op · OR Performance Dashboard' },
-      { path: 'dashboards/supporting', component: Dashboard, data: { view: 'supporting' }, title: 'Supporting KPIs · OR Performance Dashboard' },
+      { path: 'dashboards/overview', component: Dashboard, canDeactivate: [unsavedGuard], data: { view: 'overview' }, title: 'Overview · OR Performance Dashboard' },
+      { path: 'dashboards/opd', component: Dashboard, canDeactivate: [unsavedGuard], data: { view: 'opd' }, title: 'OPD to OR · OR Performance Dashboard' },
+      { path: 'dashboards/er', component: Dashboard, canDeactivate: [unsavedGuard], data: { view: 'er' }, title: 'ER to surgery · OR Performance Dashboard' },
+      { path: 'dashboards/booking', component: Dashboard, canDeactivate: [unsavedGuard], data: { view: 'booking' }, title: 'Booking · OR Performance Dashboard' },
+      { path: 'dashboards/intra-op', component: Dashboard, canDeactivate: [unsavedGuard], data: { view: 'intraop' }, title: 'Intra-op · OR Performance Dashboard' },
+      { path: 'dashboards/supporting', component: Dashboard, canDeactivate: [unsavedGuard], data: { view: 'supporting' }, title: 'Supporting KPIs · OR Performance Dashboard' },
       { path: 'group', component: GroupPage, canActivate: [groupGuard], title: 'Group overview · OR Performance Dashboard' },
       { path: 'dashboards/cancellations', component: Dashboard, data: { view: 'cancellations' }, title: 'Cancellations · OR Performance Dashboard' },
       { path: 'dashboards/rejections', component: Dashboard, data: { view: 'rejections' }, title: 'Insurance rejections · OR Performance Dashboard' },
@@ -35,7 +37,9 @@ export const routes: Routes = [
       { path: 'kpi-engine', canActivate: [groupAdminGuard], children: [
         { path: '', pathMatch: 'full', redirectTo: 'kpis' },
         { path: 'kpis', component: KpiFormulasPage, title: 'KPIs · KPI Engine · OR Performance Dashboard' },
+        { path: 'kpis/new', component: KpiNewPage, canDeactivate: [unsavedGuard], title: 'New KPI · KPI Engine · OR Performance Dashboard' },
         { path: 'kpis/:code', component: KpiFormulaEditorPage, canDeactivate: [unsavedGuard], title: 'KPI formula · KPI Engine · OR Performance Dashboard' },
+        { path: 'groups', component: KpiGroupsPage, canDeactivate: [unsavedGuard], title: 'KPI groups · KPI Engine · OR Performance Dashboard' },
         { path: 'datasets', component: KpiDatasetsPage, title: 'Datasets · KPI Engine · OR Performance Dashboard' },
         { path: 'datasets/:key', component: KpiDatasetEditorPage, canDeactivate: [unsavedGuard], title: 'Dataset · KPI Engine · OR Performance Dashboard' },
         { path: 'parameters', component: KpiParametersPage, canDeactivate: [unsavedGuard], title: 'Parameters · KPI Engine · OR Performance Dashboard' },

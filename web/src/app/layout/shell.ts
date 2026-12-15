@@ -38,6 +38,7 @@ const GROUPS: NavGroup[] = [
   ] },
   { label: 'KPI Engine', need: 'groupAdmin', items: [
     { path: '/kpi-engine/kpis', label: 'KPIs', icon: 'layers' },
+    { path: '/kpi-engine/groups', label: 'KPI groups', icon: 'list' },
     { path: '/kpi-engine/datasets', label: 'Datasets', icon: 'storage' },
     { path: '/kpi-engine/parameters', label: 'Parameters', icon: 'administration' },
     { path: '/kpi-engine/settings', label: 'Engine settings', icon: 'swap' },
