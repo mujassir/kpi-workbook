@@ -68,6 +68,52 @@ public static class SchemaUpgrade
             CREATE INDEX IF NOT EXISTS "IX_KpiWeeks_HospitalId_WeekStart" ON "KpiWeeks" ("HospitalId", "WeekStart");
             """, ct);
 
+        // KPI formulas held in the database (seeded by KpiFormulaSeed).
+        await Exec(db, """
+            CREATE TABLE IF NOT EXISTS "KpiDefinitions" (
+                "Code" TEXT NOT NULL CONSTRAINT "PK_KpiDefinitions" PRIMARY KEY, "Group" TEXT NOT NULL, "Name" TEXT NOT NULL, "Unit" TEXT NOT NULL,
+                "Better" TEXT NOT NULL, "Aggregation" TEXT NOT NULL, "Method" TEXT NOT NULL, "SourceText" TEXT NOT NULL, "Rolling" INTEGER NOT NULL,
+                "SortOrder" INTEGER NOT NULL, "Engine" TEXT NOT NULL, "SeedHash" TEXT NULL, "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS "KpiFormulas" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiFormulas" PRIMARY KEY, "Code" TEXT NOT NULL, "Version" INTEGER NOT NULL, "Status" TEXT NOT NULL,
+                "Mode" TEXT NOT NULL, "DatasetKey" TEXT NULL, "FilterExpr" TEXT NULL, "NumeratorExpr" TEXT NULL, "DenominatorExpr" TEXT NULL,
+                "ValueExpr" TEXT NULL, "MinExpr" TEXT NULL, "MinInclusive" INTEGER NOT NULL, "MaxExpr" TEXT NULL, "MaxInclusive" INTEGER NOT NULL,
+                "DetailTemplate" TEXT NULL, "Notes" TEXT NULL, "SeedHash" TEXT NULL, "CreatedBy" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL,
+                "PublishedBy" TEXT NULL, "PublishedAt" TEXT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_KpiFormulas_Code_Version" ON "KpiFormulas" ("Code", "Version");
+            CREATE TABLE IF NOT EXISTS "KpiDatasets" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiDatasets" PRIMARY KEY, "Key" TEXT NOT NULL, "Version" INTEGER NOT NULL, "Status" TEXT NOT NULL,
+                "Name" TEXT NOT NULL, "Description" TEXT NULL, "BaseKey" TEXT NOT NULL, "SeedHash" TEXT NULL, "CreatedBy" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL, "PublishedBy" TEXT NULL, "PublishedAt" TEXT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_KpiDatasets_Key_Version" ON "KpiDatasets" ("Key", "Version");
+            CREATE TABLE IF NOT EXISTS "KpiDatasetSteps" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiDatasetSteps" PRIMARY KEY, "DatasetId" TEXT NOT NULL, "Order" INTEGER NOT NULL, "Op" TEXT NOT NULL,
+                "Expr" TEXT NULL, "KeyExpr" TEXT NULL, "OrderExpr" TEXT NULL, "Alias" TEXT NULL, "RefDataset" TEXT NULL, "RefKeyExpr" TEXT NULL, "Notes" TEXT NULL,
+                CONSTRAINT "FK_KpiDatasetSteps_KpiDatasets_DatasetId" FOREIGN KEY ("DatasetId") REFERENCES "KpiDatasets" ("Id") ON DELETE CASCADE);
+            CREATE INDEX IF NOT EXISTS "IX_KpiDatasetSteps_DatasetId_Order" ON "KpiDatasetSteps" ("DatasetId", "Order");
+            CREATE TABLE IF NOT EXISTS "KpiParameters" (
+                "Key" TEXT NOT NULL CONSTRAINT "PK_KpiParameters" PRIMARY KEY, "Label" TEXT NOT NULL, "Type" TEXT NOT NULL, "ValueJson" TEXT NOT NULL,
+                "DefaultJson" TEXT NOT NULL, "Unit" TEXT NULL, "Min" REAL NULL, "Max" REAL NULL, "Description" TEXT NULL, "SortOrder" INTEGER NOT NULL,
+                "SeedHash" TEXT NULL, "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS "KpiFields" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiFields" PRIMARY KEY, "Source" TEXT NOT NULL, "Name" TEXT NOT NULL, "Type" TEXT NOT NULL,
+                "Origin" TEXT NOT NULL, "Description" TEXT NULL, "SortOrder" INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS "IX_KpiFields_Source_SortOrder" ON "KpiFields" ("Source", "SortOrder");
+            CREATE TABLE IF NOT EXISTS "KpiParityResults" (
+                "Code" TEXT NOT NULL CONSTRAINT "PK_KpiParityResults" PRIMARY KEY, "CheckedAt" TEXT NOT NULL, "Weeks" INTEGER NOT NULL,
+                "Matches" INTEGER NOT NULL, "MismatchesJson" TEXT NULL);
+            CREATE TABLE IF NOT EXISTS "KpiEngineSettings" (
+                "Key" TEXT NOT NULL CONSTRAINT "PK_KpiEngineSettings" PRIMARY KEY, "Value" TEXT NOT NULL, "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
+            """, ct);
+
+        // KpiDefinitions had an "Enabled" flag (dropped: nothing used it). The definitions only the seed wrote are removed with it, so the seed
+        // writes them again under the new fingerprint; an admin's edited definitions stay.
+        if (await HasColumn(db, "KpiDefinitions", "Enabled", ct))
+        {
+            await Exec(db, """DELETE FROM "KpiDefinitions" WHERE "UpdatedBy" = 'seed'""", ct);
+            await Exec(db, """ALTER TABLE "KpiDefinitions" DROP COLUMN "Enabled";""", ct);
+        }
+
         // The three hospitals.
         var have = await db.Hospitals.Select(h => h.Slug).ToListAsync(ct);
         for (var i = 0; i < Hospitals.Length; i++)
@@ -100,6 +146,15 @@ public static class SchemaUpgrade
     }
 
     private static Task Exec(KpiDbContext db, string sql, CancellationToken ct) => db.Database.ExecuteSqlRawAsync(sql, ct);
+
+    private static async Task<bool> HasColumn(KpiDbContext db, string table, string column, CancellationToken ct)
+    {
+        var conn = (SqliteConnection)db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'";
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct)) > 0;
+    }
 
     /// <summary>Add the column when the table does not have it; true when it was added.</summary>
     private static async Task<bool> AddColumn(KpiDbContext db, string table, string column, string type, CancellationToken ct)

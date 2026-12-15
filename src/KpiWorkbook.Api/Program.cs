@@ -23,6 +23,7 @@ builder.Services.AddSingleton(new DataPaths(dataRoot));
 builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataRoot, "keys"))).SetApplicationName("KpiWorkbook");
 builder.Services.AddDbContext<KpiDbContext>(o => o.UseSqlite($"Data Source={Path.Combine(dataRoot, "kpi.db")}"));
 builder.Services.AddScoped<KpiService>();
+builder.Services.AddScoped<KpiFormulaService>();
 builder.Services.AddScoped<UserService>();
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = Endpoints.MaxUpload);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = Endpoints.MaxUpload);
@@ -68,6 +69,7 @@ using (var scope = app.Services.CreateScope())
     await users.SeedAsync(default);
     var kpiService = scope.ServiceProvider.GetRequiredService<KpiService>();
     await kpiService.SeedAsync(default);
+    await KpiFormulaSeed.RunAsync(db); // the KPI formulas held in the database (Settings → KPI formulas)
     await kpiService.RecalculateOutdatedAsync(default); // weeks calculated by an earlier version
     if (args.Contains("--reset-admin"))
     {

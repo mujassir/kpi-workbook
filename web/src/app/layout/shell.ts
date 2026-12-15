@@ -36,6 +36,12 @@ const GROUPS: NavGroup[] = [
     { path: '/weeks/new', label: 'Add week', icon: 'data-import', need: 'add' },
     { path: '/data-checks', label: 'Data checks', icon: 'data-quality' },
   ] },
+  { label: 'KPI Engine', need: 'groupAdmin', items: [
+    { path: '/kpi-engine/kpis', label: 'KPIs', icon: 'layers' },
+    { path: '/kpi-engine/datasets', label: 'Datasets', icon: 'storage' },
+    { path: '/kpi-engine/parameters', label: 'Parameters', icon: 'administration' },
+    { path: '/kpi-engine/settings', label: 'Engine settings', icon: 'swap' },
+  ] },
   { label: 'Settings', need: 'admin', items: [
     { path: '/settings/hospitals', label: 'Hospitals', icon: 'hospital' },
     { path: '/settings/clinics', label: 'Clinics', icon: 'list', need: 'groupAdmin' },

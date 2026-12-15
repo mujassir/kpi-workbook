@@ -18,6 +18,14 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
     public DbSet<KpiSurgeon> KpiSurgeons => Set<KpiSurgeon>();
     public DbSet<KpiTarget> KpiTargets => Set<KpiTarget>();
     public DbSet<AppUser> Users => Set<AppUser>();
+    public DbSet<KpiDefinition> KpiDefinitions => Set<KpiDefinition>();
+    public DbSet<KpiFormula> KpiFormulas => Set<KpiFormula>();
+    public DbSet<KpiDataset> KpiDatasets => Set<KpiDataset>();
+    public DbSet<KpiDatasetStep> KpiDatasetSteps => Set<KpiDatasetStep>();
+    public DbSet<KpiParameter> KpiParameters => Set<KpiParameter>();
+    public DbSet<KpiField> KpiFields => Set<KpiField>();
+    public DbSet<KpiParityResult> KpiParityResults => Set<KpiParityResult>();
+    public DbSet<KpiEngineSetting> KpiEngineSettings => Set<KpiEngineSetting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -38,5 +46,14 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
         b.Entity<KpiSurgeon>().HasIndex(s => s.SortOrder);
         b.Entity<KpiTarget>().HasIndex(t => new { t.Code, t.HospitalId });
         b.Entity<AppUser>().HasIndex(u => u.UserName).IsUnique();
+        b.Entity<KpiDefinition>().HasKey(d => d.Code);
+        b.Entity<KpiFormula>().HasIndex(f => new { f.Code, f.Version }).IsUnique();
+        b.Entity<KpiDataset>().HasIndex(d => new { d.Key, d.Version }).IsUnique();
+        b.Entity<KpiDatasetStep>().HasIndex(s => new { s.DatasetId, s.Order });
+        b.Entity<KpiDatasetStep>().HasOne<KpiDataset>().WithMany().HasForeignKey(s => s.DatasetId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<KpiParameter>().HasKey(p => p.Key);
+        b.Entity<KpiField>().HasIndex(f => new { f.Source, f.SortOrder });
+        b.Entity<KpiParityResult>().HasKey(p => p.Code);
+        b.Entity<KpiEngineSetting>().HasKey(p => p.Key);
     }
 }

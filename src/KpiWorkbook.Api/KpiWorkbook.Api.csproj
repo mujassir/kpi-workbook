@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Kpi/defaults.json" LogicalName="KpiWorkbook.Api.Kpi.defaults.json" />
+    <EmbeddedResource Include="Kpi/formulas.json" LogicalName="KpiWorkbook.Api.Kpi.formulas.json" />
   </ItemGroup>
 
 </Project>

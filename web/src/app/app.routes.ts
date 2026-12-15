@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
 import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
 import { SettingsImportPage } from './features/settings-import';
+import { KpiDatasetEditorPage, KpiDatasetsPage, KpiFormulaEditorPage, KpiEngineConfigPage, KpiFormulasPage, KpiParametersPage } from './features/kpi-formulas';
 import { unsavedGuard } from './core/unsaved';
 import { CancellationRulesPage, ClinicsPage, HospitalsPage, RulesPage, SurgeonsPage, TargetsPage, UsersPage } from './features/settings';
 import { NewWeekPage, WeekDetailsPage, WeeksPage } from './features/weeks';
@@ -31,6 +32,15 @@ export const routes: Routes = [
       { path: 'weeks/import', component: PastWeeksPage, canActivate: [addWeekGuard], title: 'Import past weeks · OR Performance Dashboard' },
       { path: 'weeks/:id', component: WeekDetailsPage, title: 'Week · OR Performance Dashboard' },
       { path: 'data-checks', component: Dashboard, data: { view: 'checks' }, title: 'Data checks · OR Performance Dashboard' },
+      { path: 'kpi-engine', canActivate: [groupAdminGuard], children: [
+        { path: '', pathMatch: 'full', redirectTo: 'kpis' },
+        { path: 'kpis', component: KpiFormulasPage, title: 'KPIs · KPI Engine · OR Performance Dashboard' },
+        { path: 'kpis/:code', component: KpiFormulaEditorPage, canDeactivate: [unsavedGuard], title: 'KPI formula · KPI Engine · OR Performance Dashboard' },
+        { path: 'datasets', component: KpiDatasetsPage, title: 'Datasets · KPI Engine · OR Performance Dashboard' },
+        { path: 'datasets/:key', component: KpiDatasetEditorPage, canDeactivate: [unsavedGuard], title: 'Dataset · KPI Engine · OR Performance Dashboard' },
+        { path: 'parameters', component: KpiParametersPage, canDeactivate: [unsavedGuard], title: 'Parameters · KPI Engine · OR Performance Dashboard' },
+        { path: 'settings', component: KpiEngineConfigPage, title: 'Engine settings · KPI Engine · OR Performance Dashboard' },
+      ] },
       { path: 'settings', canActivate: [adminGuard], children: [
         { path: '', pathMatch: 'full', redirectTo: 'hospitals' },
         { path: 'hospitals', component: HospitalsPage, title: 'Hospitals · OR Performance Dashboard' },

@@ -228,6 +228,45 @@ public static class Endpoints
             if (!(body.Clinics || body.Targets || body.RejectionRules || body.Surgeons || body.CancellationRules)) throw AppError.Invalid("Choose the settings to delete.");
             return s.ClearSettingsAsync(body.Clinics, body.Targets, body.RejectionRules, body.Surgeons, body.CancellationRules, ct);
         }).RequireAuthorization(Roles.GroupAdmin);
+        // ── KPI formulas held in the database (group admin): definitions, versioned formulas and datasets, parameters, preview and
+        //    the parity check. The dashboards keep using the coded calculation. ──
+        var formulas = kpi.MapGroup("/formulas").RequireAuthorization(Roles.GroupAdmin);
+        formulas.MapGet("", (KpiFormulaService s, CancellationToken ct) => s.ListAsync(ct));
+        formulas.MapGet("/catalog", (KpiFormulaService s, CancellationToken ct) => s.CatalogAsync(ct));
+        formulas.MapPost("/validate", (ValidateRequest body, KpiFormulaService s, CancellationToken ct) => s.ValidateAsync(body, ct));
+        formulas.MapPost("/preview", (PreviewRequest body, KpiFormulaService s, CancellationToken ct) => s.PreviewAsync(body, ct));
+        formulas.MapPost("/parity", (KpiFormulaService s, CancellationToken ct) => s.ParityAsync(ct));
+        formulas.MapGet("/{code}", (string code, KpiFormulaService s, CancellationToken ct) => s.GetAsync(code, ct));
+        formulas.MapPut("/{code}/definition", (string code, DefinitionEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.SaveDefinitionAsync(code, body, user.Identity!.Name!, ct));
+        formulas.MapPut("/{code}/draft", (string code, FormulaEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.SaveDraftAsync(code, body, user.Identity!.Name!, ct));
+        formulas.MapDelete("/{code}/draft", (string code, KpiFormulaService s, CancellationToken ct) => s.DiscardDraftAsync(code, ct));
+        formulas.MapPost("/{code}/publish", (string code, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) => s.PublishAsync(code, user.Identity!.Name!, ct));
+        formulas.MapPost("/{code}/restore/{version:int}", (string code, int version, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.RestoreAsync(code, version, user.Identity!.Name!, ct));
+
+        var datasets = kpi.MapGroup("/datasets").RequireAuthorization(Roles.GroupAdmin);
+        datasets.MapGet("", (KpiFormulaService s, CancellationToken ct) => s.ListDatasetsAsync(ct));
+        datasets.MapGet("/{key}", (string key, KpiFormulaService s, CancellationToken ct) => s.GetDatasetAsync(key, ct));
+        datasets.MapPut("/{key}/draft", (string key, DatasetEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.SaveDatasetDraftAsync(key, body, user.Identity!.Name!, ct));
+        datasets.MapDelete("/{key}/draft", async (string key, KpiFormulaService s, CancellationToken ct) =>
+            await s.DiscardDatasetDraftAsync(key, ct) is { } d ? Results.Ok(d) : Results.NoContent());
+        datasets.MapPost("/{key}/publish", (string key, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) => s.PublishDatasetAsync(key, user.Identity!.Name!, ct));
+        datasets.MapPost("/{key}/restore/{version:int}", (string key, int version, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.RestoreDatasetAsync(key, version, user.Identity!.Name!, ct));
+
+        var parameters = kpi.MapGroup("/parameters").RequireAuthorization(Roles.GroupAdmin);
+        parameters.MapGet("", (KpiFormulaService s, CancellationToken ct) => s.ParametersListAsync(ct));
+        parameters.MapPut("", (Dictionary<string, System.Text.Json.JsonElement?> body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.SaveParametersAsync(body, user.Identity!.Name!, ct));
+
+        var engine = kpi.MapGroup("/engine-config").RequireAuthorization(Roles.GroupAdmin);
+        engine.MapGet("", (KpiFormulaService s, CancellationToken ct) => s.EngineConfigAsync(ct));
+        engine.MapPut("", (EngineConfigEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.SaveEngineConfigAsync(body, user.Identity!.Name!, ct));
+
         kpi.MapPost("/settings/import/preview", async (HttpRequest req, KpiService s, CancellationToken ct) =>
         {
             var form = await ReadFormAsync(req, ct);

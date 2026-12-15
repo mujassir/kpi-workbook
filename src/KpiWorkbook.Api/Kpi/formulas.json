@@ -1,0 +1,838 @@
+{
+  "source": "The KPI logic of KpiCalculator (ORT001 DDS KPI specification v1.1, calculation version 5), written as datasets and formulas. The parity check compares the two on every stored week.",
+  "parameters": [
+    {
+      "key": "onTimeGraceMin",
+      "label": "On-time grace",
+      "type": "number",
+      "value": 15,
+      "unit": "min",
+      "min": 0,
+      "max": 240,
+      "description": "A case is on time when it enters the room no more than this many minutes after its reserved start (C7, C9, C10)."
+    },
+    {
+      "key": "erConversionDays",
+      "label": "ER conversion window",
+      "type": "number",
+      "value": 14,
+      "unit": "days",
+      "min": 0,
+      "max": 365,
+      "description": "An ER request counts as converted when its surgery is within this many days of the request (A8)."
+    },
+    {
+      "key": "bookingBandPct",
+      "label": "Booked-duration band",
+      "type": "number",
+      "value": 15,
+      "unit": "%",
+      "min": 0,
+      "max": 100,
+      "description": "Room time within ± this share of the reserved duration counts as accurate (C11); above is an overrun, below an early finish."
+    },
+    {
+      "key": "pendingWindowDays",
+      "label": "Pending-case window",
+      "type": "number",
+      "value": 30,
+      "unit": "days",
+      "min": 1,
+      "max": 365,
+      "description": "Requests of the last this many days (to the end of the week) are checked for a booking (D5)."
+    },
+    {
+      "key": "pendingAnaesthesiaResult",
+      "label": "Cleared for booking (Anaesthesia Result)",
+      "type": "list",
+      "value": [
+        "CONFIRM OR BOOKING"
+      ],
+      "description": "Anaesthesia Result values that mean the request is cleared for OR booking (D5). Capitals and extra spaces are ignored."
+    },
+    {
+      "key": "maxCaseMinutes",
+      "label": "Longest valid room / operation time",
+      "type": "number",
+      "value": 720,
+      "unit": "min",
+      "min": 1,
+      "max": 2880,
+      "description": "Room times and operation durations above this are left out as errors (C2, C3, C11, C13)."
+    },
+    {
+      "key": "maxAnaesthesiaMinutes",
+      "label": "Longest valid anaesthesia time",
+      "type": "number",
+      "value": 720,
+      "unit": "min",
+      "min": 1,
+      "max": 2880,
+      "description": "Anaesthesia durations above this are left out (C14)."
+    },
+    {
+      "key": "maxPrepMinutes",
+      "label": "Longest valid preparation time",
+      "type": "number",
+      "value": 120,
+      "unit": "min",
+      "min": 1,
+      "max": 1440,
+      "description": "Room in → operation start above this is left out (C4)."
+    },
+    {
+      "key": "maxExitMinutes",
+      "label": "Longest valid exit time",
+      "type": "number",
+      "value": 120,
+      "unit": "min",
+      "min": 1,
+      "max": 1440,
+      "description": "Operation end → room out above this is left out (C5)."
+    },
+    {
+      "key": "maxTurnoverMinutes",
+      "label": "Longest valid turnover",
+      "type": "number",
+      "value": 180,
+      "unit": "min",
+      "min": 1,
+      "max": 1440,
+      "description": "Gaps between cases in a room above this are left out (C6)."
+    },
+    {
+      "key": "clearLimitDaysDefault",
+      "label": "Request → clearance limit (no target)",
+      "type": "number",
+      "value": 1,
+      "unit": "days",
+      "min": 0,
+      "max": 365,
+      "description": "The A3 limit for the 'over' share and the exception list when A3 has no target."
+    },
+    {
+      "key": "reservationLimitDaysDefault",
+      "label": "Clearance → reservation limit (no target)",
+      "type": "number",
+      "value": 3,
+      "unit": "days",
+      "min": 0,
+      "max": 365,
+      "description": "The A4 limit for the 'over' share and the exception list when A4 has no target."
+    },
+    {
+      "key": "approvalTypes",
+      "label": "Approval types in scope",
+      "type": "list",
+      "value": [
+        "INPATIENT",
+        "INTERBRANCH REFERRAL",
+        "INWARD REFERRAL PROCEDURE"
+      ],
+      "description": "Approval Desk rows of these types count in A2, D2 and D3. Capitals and extra spaces are ignored."
+    },
+    {
+      "key": "alreadyApprovedPrefix",
+      "label": "Already-approved reason prefix",
+      "type": "text",
+      "value": "APPROVED",
+      "description": "A DisApproved row whose rejection reason Category starts with this was approved on another request: left out of A2, D2, D3."
+    },
+    {
+      "key": "opdValue",
+      "label": "OPD value (Admitted From ER)",
+      "type": "text",
+      "value": "OPD",
+      "description": "The value of Admitted From ER that means the request came from the clinic."
+    },
+    {
+      "key": "erValue",
+      "label": "ER value (Admitted From ER)",
+      "type": "text",
+      "value": "ER",
+      "description": "The value of Admitted From ER that means the request came from the emergency room."
+    },
+    {
+      "key": "deletedStatus",
+      "label": "Deleted SSI status",
+      "type": "text",
+      "value": "DELETED",
+      "description": "SSI report rows with this Status are left out."
+    }
+  ],
+  "datasets": [
+    {
+      "key": "requests_week",
+      "name": "Admission requests of the week",
+      "base": "admissions",
+      "description": "Admission requests dated in the reporting week from the surgical clinics of list A, counted once each.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "RequestNo is not blank",
+          "notes": "Rows without an AdmissionRequestNo are left out (data check)."
+        },
+        {
+          "op": "filter",
+          "expr": "inWeek(RequestedAt)",
+          "notes": "Requests dated in the reporting week."
+        },
+        {
+          "op": "filter",
+          "expr": "norm(ClinicName) in @ListA",
+          "notes": "Surgical clinics of list A (Settings → Clinics)."
+        },
+        {
+          "op": "order",
+          "order": "RowNo"
+        },
+        {
+          "op": "dedupe",
+          "key": "trim(RequestNo)",
+          "notes": "The export repeats a request once per approval line: the first row is kept."
+        }
+      ]
+    },
+    {
+      "key": "requests_opd",
+      "name": "OPD requests of the week",
+      "base": "requests_week",
+      "description": "The week's admission requests that came from the outpatient clinic (OPD).",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "norm(AdmittedFrom) = @opdValue"
+        }
+      ]
+    },
+    {
+      "key": "admissions_latest",
+      "name": "Admission rows, freshest first",
+      "base": "admissions_pool",
+      "description": "Every admission request row the hospital has uploaded, newest upload first. Other datasets look a request up here to find its most recent state.",
+      "steps": [
+        {
+          "op": "order",
+          "order": "SourceWeek desc, RowNo"
+        }
+      ]
+    },
+    {
+      "key": "requests_er",
+      "name": "ER requests of the week",
+      "base": "requests_week",
+      "description": "The week's admission requests that came from the emergency room, with whether and when each one reached surgery, taken from the request's most recent row.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "norm(AdmittedFrom) = @erValue"
+        },
+        {
+          "op": "lookup",
+          "alias": "latest",
+          "ref": "admissions_latest",
+          "key": "trim(RequestNo)",
+          "refKey": "trim(RequestNo)",
+          "notes": "The request's freshest row in any upload of the hospital."
+        },
+        {
+          "op": "derive",
+          "alias": "SurgeryDay",
+          "expr": "if(latest.Performed, latest.CaseDate, CaseDate)"
+        },
+        {
+          "op": "derive",
+          "alias": "ReachedSurgery",
+          "expr": "(latest.Performed or Performed) and (SurgeryDay is blank or RequestedAt is blank or SurgeryDay <= addDays(date(RequestedAt), @erConversionDays))",
+          "notes": "Performed (in the latest row or this one) within the window; a surgery with no date counts."
+        }
+      ]
+    },
+    {
+      "key": "requests_latest",
+      "name": "Every request, freshest row",
+      "base": "admissions_pool",
+      "description": "Every admission request the hospital has uploaded, one row each, taken from the most recent upload that has it.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "RequestNo is not blank"
+        },
+        {
+          "op": "order",
+          "order": "SourceWeek desc, RowNo"
+        },
+        {
+          "op": "dedupe",
+          "key": "trim(RequestNo)"
+        }
+      ]
+    },
+    {
+      "key": "ssi_week",
+      "name": "SSI rows dated in the week",
+      "base": "ssi_pool",
+      "description": "SSI report rows with a surgery date in the reporting week, from any of the hospital's uploads (deleted rows included). When there are none, the cases come from the admission request files instead.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "inWeek(SurgeryDate)"
+        }
+      ]
+    },
+    {
+      "key": "cases_ssi",
+      "name": "Cases performed (SSI report)",
+      "base": "ssi_week",
+      "description": "Each case performed in the week according to the SSI report, counted once, matched to its admission request to get where the patient came from (OPD or ER) and the OR reservation.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "norm(Status) != @deletedStatus"
+        },
+        {
+          "op": "order",
+          "order": "SourceWeek desc, RowNo",
+          "notes": "The latest upload of a case first."
+        },
+        {
+          "op": "dedupe",
+          "key": "CaseKey",
+          "notes": "One case = one OTReservationID; else one AdmissionNo on one day."
+        },
+        {
+          "op": "lookup",
+          "alias": "adm",
+          "ref": "admissions_latest",
+          "key": "trim(OtReservationId)",
+          "refKey": "trim(OtReservationId)",
+          "notes": "Matched by OTReservationID…"
+        },
+        {
+          "op": "lookup",
+          "alias": "adm",
+          "ref": "admissions_latest",
+          "key": "trim(AdmissionNo)",
+          "refKey": "trim(AdmissionNo)",
+          "notes": "…else by AdmissionNo."
+        },
+        {
+          "op": "derive",
+          "alias": "Date",
+          "expr": "date(SurgeryDate)"
+        },
+        {
+          "op": "derive",
+          "alias": "Room",
+          "expr": "trim(OrRoom) ?? ''"
+        },
+        {
+          "op": "derive",
+          "alias": "RoomInAt",
+          "expr": "clockAt(Date, RoomIn)"
+        },
+        {
+          "op": "derive",
+          "alias": "OpStartAt",
+          "expr": "clockAt(Date, OperationStart, RoomInAt)",
+          "notes": "A time earlier than the one before it is the next day."
+        },
+        {
+          "op": "derive",
+          "alias": "OpEndAt",
+          "expr": "clockAt(Date, OperationEnd, coalesce(OpStartAt, RoomInAt))"
+        },
+        {
+          "op": "derive",
+          "alias": "RoomOutAt",
+          "expr": "clockAt(Date, RoomOut, coalesce(OpEndAt, OpStartAt, RoomInAt))"
+        },
+        {
+          "op": "derive",
+          "alias": "ResStart",
+          "expr": "adm.OrReservationAt"
+        },
+        {
+          "op": "derive",
+          "alias": "ReservedMinutes",
+          "expr": "adm.ReservedMinutes"
+        },
+        {
+          "op": "derive",
+          "alias": "Origin",
+          "expr": "if(norm(adm.AdmittedFrom) = @opdValue, 'OPD', if(norm(adm.AdmittedFrom) = @erValue, 'ER', null))"
+        },
+        {
+          "op": "derive",
+          "alias": "Matched",
+          "expr": "adm is not blank"
+        },
+        {
+          "op": "derive",
+          "alias": "AnaesthesiaMinutes",
+          "expr": "if(clockDiff(AnaesthesiaStart, AnaesthesiaEnd) > 0 and clockDiff(AnaesthesiaStart, AnaesthesiaEnd) <= @maxAnaesthesiaMinutes, clockDiff(AnaesthesiaStart, AnaesthesiaEnd), null)"
+        },
+        {
+          "op": "derive",
+          "alias": "Clinic",
+          "expr": "if(tidy(Specialty) = '', '(no specialty)', tidy(Specialty))"
+        },
+        {
+          "op": "derive",
+          "alias": "Source",
+          "expr": "'ssi'"
+        },
+        {
+          "op": "order",
+          "order": "Date, RoomInAt"
+        }
+      ]
+    },
+    {
+      "key": "cases_adm",
+      "name": "Cases performed (admissions files)",
+      "base": "admissions_pool",
+      "description": "Each case performed in the week according to the admission request files. Used for weeks that no SSI report covers.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "Performed and inWeek(CaseDate) and norm(ClinicName) in @ListA"
+        },
+        {
+          "op": "order",
+          "order": "SourceWeek desc, RowNo"
+        },
+        {
+          "op": "dedupe",
+          "key": "CaseKey"
+        },
+        {
+          "op": "derive",
+          "alias": "Date",
+          "expr": "CaseDate"
+        },
+        {
+          "op": "derive",
+          "alias": "Room",
+          "expr": "trim(OrRoom) ?? ''"
+        },
+        {
+          "op": "derive",
+          "alias": "RoomInAt",
+          "expr": "clockAt(Date, RoomTimeStart)"
+        },
+        {
+          "op": "derive",
+          "alias": "OpStartAt",
+          "expr": "clockAt(Date, OperationStartTime, RoomInAt)"
+        },
+        {
+          "op": "derive",
+          "alias": "OpEndAt",
+          "expr": "clockAt(Date, OperationEndTime, coalesce(OpStartAt, RoomInAt))"
+        },
+        {
+          "op": "derive",
+          "alias": "RoomOutAt",
+          "expr": "clockAt(Date, RoomTimeEnd, coalesce(OpEndAt, OpStartAt, RoomInAt))"
+        },
+        {
+          "op": "derive",
+          "alias": "ResStart",
+          "expr": "OrReservationAt"
+        },
+        {
+          "op": "derive",
+          "alias": "Origin",
+          "expr": "if(norm(AdmittedFrom) = @opdValue, 'OPD', if(norm(AdmittedFrom) = @erValue, 'ER', null))"
+        },
+        {
+          "op": "derive",
+          "alias": "Matched",
+          "expr": "true"
+        },
+        {
+          "op": "derive",
+          "alias": "AnaesthesiaMinutes",
+          "expr": "null"
+        },
+        {
+          "op": "derive",
+          "alias": "Clinic",
+          "expr": "trim(ClinicName)"
+        },
+        {
+          "op": "derive",
+          "alias": "Source",
+          "expr": "'admissions'"
+        }
+      ]
+    },
+    {
+      "key": "cases",
+      "name": "Cases performed in the week",
+      "base": "cases_ssi",
+      "description": "The cases performed in the week: from the SSI report when one covers the week, otherwise from the admission request files.",
+      "steps": [
+        {
+          "op": "fallback",
+          "expr": "count(ssi_week) = 0",
+          "ref": "cases_adm"
+        }
+      ]
+    },
+    {
+      "key": "turnovers",
+      "name": "Turnovers",
+      "base": "cases",
+      "description": "The gap between one case leaving the room and the next case entering the same room on the same day.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "Room is not blank and RoomInAt is not blank and RoomOutAt is not blank"
+        },
+        {
+          "op": "sequence",
+          "key": "[norm(Room), Date]",
+          "order": "RoomInAt"
+        },
+        {
+          "op": "filter",
+          "expr": "prev is not blank",
+          "notes": "The first case of a room-day has no turnover."
+        },
+        {
+          "op": "derive",
+          "alias": "Gap",
+          "expr": "minutes(prev.RoomOutAt, RoomInAt)"
+        }
+      ]
+    },
+    {
+      "key": "room_day_cases",
+      "name": "Cases in reservation order",
+      "base": "cases",
+      "description": "Cases that have a room, a reserved start and a room-in time, numbered in order of reserved start within each room and day.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "Room is not blank and ResStart is not blank and RoomInAt is not blank"
+        },
+        {
+          "op": "sequence",
+          "key": "[norm(Room), Date]",
+          "order": "ResStart, RoomInAt"
+        }
+      ]
+    },
+    {
+      "key": "first_cases",
+      "name": "First cases of each room-day",
+      "base": "room_day_cases",
+      "description": "The case with the earliest reservation of each room and day.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "seqNo = 1"
+        }
+      ]
+    },
+    {
+      "key": "follow_on",
+      "name": "Follow-on cases",
+      "base": "room_day_cases",
+      "description": "Every case of a room-day after its first.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "seqNo > 1"
+        }
+      ]
+    },
+    {
+      "key": "approvals_scope",
+      "name": "Approvals in scope",
+      "base": "approvals",
+      "description": "Approval Desk rows dated in the week, of the approval types in scope and from the clinics of list B, counted once each. Rejections already approved on another request are left out.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "inWeek(ApprovalDate)"
+        },
+        {
+          "op": "filter",
+          "expr": "norm(ApprovalType) in @approvalTypes"
+        },
+        {
+          "op": "filter",
+          "expr": "norm(stripPrefix(ClinicName)) in @ListB",
+          "notes": "Clinic list B, the number prefix removed."
+        },
+        {
+          "op": "order",
+          "order": "RowNo"
+        },
+        {
+          "op": "dedupe",
+          "key": "trim(ApprovalNo)",
+          "notes": "Rows without an ApprovalNo are all kept."
+        },
+        {
+          "op": "derive",
+          "alias": "St",
+          "expr": "norm(ApprovalStatus)"
+        },
+        {
+          "op": "filter",
+          "expr": "not (St = 'DISAPPROVED' and startsWith(norm(ReasonCategory), @alreadyApprovedPrefix))"
+        }
+      ]
+    },
+    {
+      "key": "cancellations_week",
+      "name": "Same-day cancellations of the week",
+      "base": "cancellations",
+      "description": "Same-day cancellation form rows with a patient and a date in the reporting week, each with its cancellation category.",
+      "steps": [
+        {
+          "op": "filter",
+          "expr": "PatientName is not blank",
+          "notes": "Blank lines of the form."
+        },
+        {
+          "op": "filter",
+          "expr": "inWeek(CancelledOn)",
+          "notes": "Rows with no readable date or another week's date are left out (data checks)."
+        },
+        {
+          "op": "derive",
+          "alias": "Category",
+          "expr": "cancellationCategory(Reason, SpecifyReason)"
+        },
+        {
+          "op": "derive",
+          "alias": "NoShow",
+          "expr": "isNoShow(Category)"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "code": "A2",
+      "mode": "rows",
+      "dataset": "approvals_scope",
+      "filter": "St in ['APPROVED', 'PARTIAL APPROVED', 'DISAPPROVED']",
+      "numerator": "St = 'DISAPPROVED'"
+    },
+    {
+      "code": "A3",
+      "mode": "rows",
+      "dataset": "requests_opd",
+      "value": "days(RequestedAt, AnaesthesiaClearedAt)",
+      "min": "0",
+      "minInclusive": true,
+      "detail": "median {median(values):0.00} days · {ratio(count(values, it > (target('A3') ?? @clearLimitDaysDefault)), n):pct} over {target('A3') ?? @clearLimitDaysDefault:0.##} day(s)"
+    },
+    {
+      "code": "A4",
+      "mode": "rows",
+      "dataset": "requests_opd",
+      "value": "days(AnaesthesiaClearedAt, OrReservationAt)",
+      "min": "0",
+      "minInclusive": true,
+      "detail": "median {median(values):0.00} days · {ratio(count(values, it > (target('A4') ?? @reservationLimitDaysDefault)), n):pct} over {target('A4') ?? @reservationLimitDaysDefault:0.##} day(s)"
+    },
+    {
+      "code": "A5",
+      "mode": "rows",
+      "dataset": "requests_opd",
+      "numerator": "Reserved"
+    },
+    {
+      "code": "A6",
+      "mode": "scalar",
+      "dataset": "cancellations_week",
+      "numerator": "count(cancellations_week)",
+      "denominator": "coalesce(Week.ElectiveCasesPerformed, count(cases)) + count(cancellations_week)",
+      "detail": "{num} cancelled of {den} scheduled · cases performed {coalesce(Week.ElectiveCasesPerformed, count(cases))}{if(Week.ElectiveCasesPerformed is not blank, ' (typed)', if(count(ssi_week) > 0, ' (SSI report)', ' (admissions file: no SSI report)'))}"
+    },
+    {
+      "code": "A7",
+      "mode": "rows",
+      "dataset": "cancellations_week",
+      "numerator": "norm(Rescheduled) = 'YES'"
+    },
+    {
+      "code": "A8",
+      "mode": "rows",
+      "dataset": "requests_er",
+      "numerator": "ReachedSurgery"
+    },
+    {
+      "code": "A9",
+      "mode": "rows",
+      "dataset": "cases",
+      "filter": "Origin in ['OPD', 'ER']",
+      "numerator": "Origin = 'OPD'",
+      "detail": "OPD {count(rows, Origin = 'OPD'):N0} · ER {count(rows, Origin = 'ER'):N0} · origin unknown {count(cases, Origin is blank):N0} of {count(cases):N0} cases"
+    },
+    {
+      "code": "B8",
+      "mode": "rows",
+      "dataset": "requests_opd",
+      "numerator": "days(RequestedAt, AnaesthesiaClearedAt) >= 0"
+    },
+    {
+      "code": "C1",
+      "mode": "rows",
+      "dataset": "cases",
+      "detail": "OPD {count(cases, Origin = 'OPD'):N0} · ER {count(cases, Origin = 'ER'):N0}{if(count(cases, Origin is blank) > 0, ' · origin unknown ' + text(count(cases, Origin is blank), 'N0'), '')}{if(count(ssi_week) > 0, ' · SSI report', ' · admissions file (no SSI report)')}"
+    },
+    {
+      "code": "C2",
+      "mode": "rows",
+      "dataset": "cases",
+      "value": "minutes(RoomInAt, RoomOutAt)",
+      "min": "0",
+      "minInclusive": false,
+      "max": "@maxCaseMinutes",
+      "detail": "median {median(values):0} min"
+    },
+    {
+      "code": "C3",
+      "mode": "rows",
+      "dataset": "cases",
+      "value": "minutes(OpStartAt, OpEndAt)",
+      "min": "0",
+      "minInclusive": false,
+      "max": "@maxCaseMinutes",
+      "detail": "median {median(values):0} min"
+    },
+    {
+      "code": "C4",
+      "mode": "rows",
+      "dataset": "cases",
+      "value": "minutes(RoomInAt, OpStartAt)",
+      "min": "0",
+      "max": "@maxPrepMinutes",
+      "detail": "{n:N0} cases · mean {mean(values):0} min"
+    },
+    {
+      "code": "C5",
+      "mode": "rows",
+      "dataset": "cases",
+      "value": "minutes(OpEndAt, RoomOutAt)",
+      "min": "0",
+      "max": "@maxExitMinutes",
+      "detail": "{n:N0} cases · mean {mean(values):0} min"
+    },
+    {
+      "code": "C6",
+      "mode": "rows",
+      "dataset": "turnovers",
+      "value": "Gap",
+      "min": "0",
+      "max": "@maxTurnoverMinutes",
+      "detail": "median {median(values):0} min{if(target('C6') is blank, '', ' · ' + text(ratio(count(values, it <= target('C6')), n), 'pct') + ' within ' + text(target('C6'), '0') + ' min')}"
+    },
+    {
+      "code": "C7",
+      "mode": "rows",
+      "dataset": "first_cases",
+      "numerator": "RoomInAt <= addMinutes(ResStart, @onTimeGraceMin)"
+    },
+    {
+      "code": "C8",
+      "mode": "rows",
+      "dataset": "first_cases",
+      "value": "minutes(ResStart, RoomInAt)",
+      "detail": "{n:N0} room-days · mean {mean(values):0} min"
+    },
+    {
+      "code": "C9",
+      "mode": "rows",
+      "dataset": "follow_on",
+      "numerator": "RoomInAt <= addMinutes(ResStart, @onTimeGraceMin)"
+    },
+    {
+      "code": "C10",
+      "mode": "rows",
+      "dataset": "cases",
+      "filter": "ResStart is not blank and RoomInAt is not blank",
+      "numerator": "RoomInAt > addMinutes(ResStart, @onTimeGraceMin)"
+    },
+    {
+      "code": "C11",
+      "mode": "rows",
+      "dataset": "cases",
+      "filter": "ReservedMinutes > 0 and minutes(RoomInAt, RoomOutAt) > 0 and minutes(RoomInAt, RoomOutAt) <= @maxCaseMinutes",
+      "numerator": "minutes(RoomInAt, RoomOutAt) / ReservedMinutes >= 1 - @bookingBandPct / 100 and minutes(RoomInAt, RoomOutAt) / ReservedMinutes <= 1 + @bookingBandPct / 100",
+      "detail": "overrun {ratio(count(rows, minutes(RoomInAt, RoomOutAt) / ReservedMinutes > 1 + @bookingBandPct / 100), n):pct} · early finish {ratio(count(rows, minutes(RoomInAt, RoomOutAt) / ReservedMinutes < 1 - @bookingBandPct / 100), n):pct}"
+    },
+    {
+      "code": "C12",
+      "mode": "not-measured",
+      "detail": "Not measured: needs the OR session times, which the hospital settings do not hold"
+    },
+    {
+      "code": "C13",
+      "mode": "scalar",
+      "dataset": "cases",
+      "numerator": "if(Hospital.CapacityHours > 0, sum(cases, minutes(RoomInAt, RoomOutAt), Room is not blank and minutes(RoomInAt, RoomOutAt) > 0 and minutes(RoomInAt, RoomOutAt) <= @maxCaseMinutes), 0)",
+      "denominator": "if(Hospital.CapacityHours > 0, round(Hospital.CapacityHours * 60), 0)",
+      "detail": "{if(Hospital.CapacityHours > 0, text(num, 'N0') + ' of ' + text(den, 'N0') + ' capacity minutes (' + text(Hospital.CapacityHours, '0.##') + ' h a week)', 'Set the weekly hour capacity in Settings → Hospitals')}"
+    },
+    {
+      "code": "C14",
+      "mode": "scalar",
+      "dataset": "cases",
+      "numerator": "if(count(ssi_week) > 0, sum(cases, AnaesthesiaMinutes), (Entries.AnaesthesiaMinutes ?? 0) * if(Entries.AnaesthesiaMinutes is blank, 0, max(1, Entries.AnaesthesiaCases ?? 1)))",
+      "denominator": "if(count(ssi_week) > 0, count(cases, AnaesthesiaMinutes is not blank), if(Entries.AnaesthesiaMinutes is blank, 0, max(1, Entries.AnaesthesiaCases ?? 1)))",
+      "detail": "{if(count(ssi_week) > 0, if(den = 0, 'No anaesthesia start / end times in the SSI report', text(den, 'N0') + ' of ' + text(count(cases), 'N0') + ' cases with anaesthesia times · median ' + text(median(cases, AnaesthesiaMinutes), '0') + ' min'), if(Entries.AnaesthesiaMinutes is blank, 'Upload the SSI report, or enter the average anaesthesia duration on the week', text(den, '0') + ' case(s), entered on the week'))}"
+    },
+    {
+      "code": "D1",
+      "mode": "rows",
+      "dataset": "requests_week",
+      "detail": "OPD {count(requests_opd):N0} · ER {count(requests_er):N0}"
+    },
+    {
+      "code": "D2",
+      "mode": "rows",
+      "dataset": "approvals_scope",
+      "filter": "St in ['APPROVED', 'PARTIAL APPROVED', 'DISAPPROVED']",
+      "numerator": "St in ['APPROVED', 'PARTIAL APPROVED']"
+    },
+    {
+      "code": "D3",
+      "mode": "rows",
+      "dataset": "approvals_scope",
+      "numerator": "St = 'IN PROGRESS'",
+      "detail": "{num} of {den} approvals"
+    },
+    {
+      "code": "D4",
+      "mode": "rows",
+      "dataset": "requests_week",
+      "value": "hours(RequestedAt, ApprovalRequestedAt)",
+      "min": "0",
+      "detail": "{n:N0} requests · mean {mean(values):0.0} hours"
+    },
+    {
+      "code": "D5",
+      "mode": "rows",
+      "dataset": "requests_latest",
+      "filter": "RequestedAt >= addDays(Week.End, -@pendingWindowDays) and RequestedAt < Week.End and norm(ClinicName) in @ListA and norm(AnaesthesiaResult) in @pendingAnaesthesiaResult",
+      "numerator": "OtReservationId is blank and not Performed",
+      "detail": "{num} of {den} cleared requests of the last {@pendingWindowDays} days"
+    },
+    {
+      "code": "D6",
+      "mode": "scalar",
+      "dataset": "cancellations_week",
+      "numerator": "count(cancellations_week, NoShow)",
+      "denominator": "coalesce(Week.ElectiveCasesPerformed, count(cases)) + count(cancellations_week)"
+    }
+  ]
+}

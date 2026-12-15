@@ -882,7 +882,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         return results;
     }
 
-    private static KpiWeekEntries Entries(KpiWeek w) =>
+    public static KpiWeekEntries Entries(KpiWeek w) =>
         string.IsNullOrEmpty(w.EntriesJson) ? new KpiWeekEntries(null, null) : JsonSerializer.Deserialize<KpiWeekEntries>(w.EntriesJson, Json) ?? new KpiWeekEntries(null, null);
 
     private static (string Status, Dictionary<string, double?> Kpis, Dictionary<string, KpiAgg> Aggs) Metrics(KpiWeek w)
@@ -897,7 +897,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         return (status, kpis, aggs);
     }
 
-    private async Task<KpiCalculator.Config> ConfigAsync(Hospital h, CancellationToken ct)
+    public async Task<KpiCalculator.Config> ConfigAsync(Hospital h, CancellationToken ct)
     {
         var clinics = await db.KpiClinics.AsNoTracking().OrderBy(c => c.SortOrder).ToListAsync(ct);
         var surgeons = await db.KpiSurgeons.AsNoTracking().Where(s => s.HospitalId == h.Id).OrderBy(s => s.SortOrder).ToListAsync(ct);
