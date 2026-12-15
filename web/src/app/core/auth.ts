@@ -6,7 +6,11 @@ import { Api } from './api';
 
 export type Role = 'admin' | 'editor' | 'viewer';
 /** The signed-in user. hospital: their hospital's slug; null = the group (every hospital). */
-export interface Me { userName: string; displayName: string; role: Role; hospital: string | null; }
+export interface Me {
+  userName: string; displayName: string; role: Role; hospital: string | null;
+  /** While a group admin is signed in as this user: the admin's name. */
+  signedInBy?: string | null;
+}
 export interface AuthStatus { setupNeeded: boolean; missing: string[]; minPasswordLength: number; user: Me | null; }
 export interface ApiError { code: string; message: string; status: number; weekId?: string | null; }
 
@@ -63,6 +67,15 @@ export class Auth {
     const me = await firstValueFrom(this.api.post<Me>('auth/login', { userName, password }));
     this.user.set(me);
     this.checked = Promise.resolve({ setupNeeded: false, missing: [], minPasswordLength: 10, user: me });
+  }
+
+  /**
+   * Group admin: sign in as another user, to see the app as they do (look only). The admin's own session is replaced: to
+   * get back, sign out and sign in again. The page loads afresh, so nothing the admin had open stays in memory.
+   */
+  async signInAs(id: string): Promise<void> {
+    await firstValueFrom(this.api.post<Me>(`auth/sign-in-as/${id}`, {}));
+    window.location.assign('/');
   }
 
   async setup(passwords: Record<string, string>): Promise<void> {

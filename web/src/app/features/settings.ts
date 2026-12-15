@@ -832,6 +832,9 @@ const ROLE_TEXT: Record<Role, string> = {
                     @if (!u.hasPassword) { <span class="warn">· no password yet</span> }
                     @if (locked(u)) { <span class="warn">· locked until {{ u.lockedUntil!.slice(11, 16) }} UTC</span> }</td>
                   <td class="act">
+                    @if (!isMe(u.id) && !(u.role === 'admin' && !u.hospital)) {
+                      <button class="btn sm" type="button" (click)="signInAs(u)" [disabled]="busy()" [title]="'See the app as ' + u.displayName + ' sees it, with their rights'">Sign in as</button>
+                    }
                     <button class="btn sm" type="button" (click)="startEdit(u)" [disabled]="busy()">Edit</button>
                     <button class="btn sm danger" type="button" (click)="remove(u)" [disabled]="busy() || isMe(u.id)" [title]="isMe(u.id) ? 'You cannot delete yourself' : 'Delete'">Delete</button>
                   </td>
@@ -839,7 +842,6 @@ const ROLE_TEXT: Record<Role, string> = {
               } @empty { <tr><td colspan="5" class="faint">No {{ of() === 'group' ? 'group users' : 'users for ' + scopeName() }} yet.</td></tr> }
             </tbody>
           </table>
-          <p class="faint">Editing a user ends their open sessions. Setting a new password also unlocks a locked user. Forgot every admin password? Stop the app and run it once with <code>--reset-admin</code>.</p>
         </v-state>
       </section>
     </v-page>
@@ -938,6 +940,16 @@ export class UsersPage {
     finally { this.busy.set(false); }
   }
 
+  async signInAs(u: UserDto): Promise<void> {
+    const scope = u.hospital ? `${this.hospitals.list.value()?.find(h => h.slug === u.hospital)?.name ?? u.hospital} ${this.roleText(u.role).toLowerCase()}` : `group ${this.roleText(u.role).toLowerCase()}`;
+    if (!await this.ask.ask({ title: `Sign in as ${u.displayName}?`, ok: `Sign in as ${u.userName}`,
+      message: `You see the app as ${u.displayName} (${scope}) does, to look only: nothing can be changed. `
+        + 'Your own session ends: to get back, sign out and sign in again as yourself. It also ends after 30 minutes.' })) return;
+    this.busy.set(true); this.error.set(null); this.notice.set(null);
+    try { await this.auth.signInAs(u.id); }
+    catch (err) { this.error.set(toApiError(err).message); this.busy.set(false); }
+  }
+
   async remove(u: UserDto): Promise<void> {
     if (!await this.ask.ask({ title: `Delete the user ${u.userName}?`, message: `${u.displayName} can no longer sign in.`, ok: 'Delete user', danger: true })) return;
     this.busy.set(true); this.error.set(null); this.notice.set(null);
@@ -1016,7 +1028,7 @@ interface HospitalForm { slug: string; name: string; hours: number | null; }
                 <p class="faint">{{ capacity(f) }}</p>
                 <div class="row">
                   <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save ' + (f.name || 'hospital') }}</button>
-                  @if (auth.isAdmin() && weeks(f.slug)) {
+                  @if (auth.isGroupAdmin() && weeks(f.slug)) {
                     <button class="btn danger" type="button" (click)="deleteWeeks(f)" [disabled]="busy()">Delete all {{ weeks(f.slug) }} week(s)</button>
                   }
                 </div>

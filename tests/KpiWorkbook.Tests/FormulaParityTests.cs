@@ -77,6 +77,64 @@ public sealed class FormulaParityTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Switching_to_the_engine_calculates_the_dashboards_with_the_formulas()
+    {
+        var folder = SamplesFolder();
+        if (folder is null) { output.WriteLine("Skipped: no samples folder."); return; }
+        var (conn, db, service, data) = await SampleDbAsync(folder);
+        try
+        {
+            var formulas = new KpiFormulaService(db, service);
+            var weeks = await db.KpiWeeks.AsNoTracking().Where(w => !w.Imported).Select(w => w.Id).ToListAsync();
+            async Task<Dictionary<Guid, List<KpiValue>>> Shown()
+            {
+                var shown = new Dictionary<Guid, List<KpiValue>>();
+                foreach (var id in weeks) shown[id] = System.Text.Json.JsonSerializer.Deserialize<KpiWeekResult>(await service.ResultJsonAsync(id, default), KpiService.Json)!.Kpis;
+                return shown;
+            }
+            var coded = await Shown();
+
+            // The engine: the same figures (the formulas match), and the built-in ones are kept for the parity check.
+            Assert.Equal("engine", (await formulas.SaveEngineConfigAsync(new EngineConfigEdit("engine"), "admin", default)).CalculationSource);
+            var engine = await Shown();
+            foreach (var id in weeks)
+                foreach (var k in coded[id])
+                {
+                    var e = engine[id].Single(x => x.Code == k.Code);
+                    Assert.True(k.Value is null ? e.Value is null : e.Value is not null && Math.Abs(e.Value.Value - k.Value.Value) < 1e-9, $"{k.Code}: {e.Value} vs {k.Value}");
+                    Assert.Equal(k.Basis, e.Basis);
+                    Assert.Equal(k.Status, e.Status);
+                }
+            Assert.All(await db.KpiWeeks.AsNoTracking().Where(w => !w.Imported).ToListAsync(), w => Assert.NotNull(w.CodedKpisJson));
+            Assert.All((await formulas.ListAsync(default)).Where(k => k.Mode != "not-measured"), k => Assert.Equal("formula", k.Definition.Engine));
+
+            // A parameter change moves the dashboards' C7 (on time with a 30-minute grace), not the built-in values.
+            await formulas.SaveParametersAsync(new() { ["onTimeGraceMin"] = System.Text.Json.JsonDocument.Parse("30").RootElement }, "admin", default);
+            var wider = await Shown();
+            Assert.Contains(weeks, id => wider[id].Single(k => k.Code == "C7").Value > coded[id].Single(k => k.Code == "C7").Value);
+            foreach (var id in weeks) Assert.Equal(coded[id].Single(k => k.Code == "C7").Value, (await service.CodedKpisAsync(id, default)).Single(k => k.Code == "C7").Value);
+            Assert.Contains(await formulas.ParityAsync(default), k => k.Definition.Code == "C7" && k.Parity!.Matches < k.Parity.Weeks);
+
+            // A setting changed without a recalculation (as on an upgrade): the start-up check brings the weeks in line.
+            await db.KpiWeeks.ExecuteUpdateAsync(x => x.SetProperty(w => w.CodedKpisJson, (string?)null));
+            await service.RecalculateOutdatedAsync(default);
+            Assert.All(await db.KpiWeeks.AsNoTracking().Where(w => !w.Imported).ToListAsync(), w => Assert.NotNull(w.CodedKpisJson));
+
+            // Back to the built-in code: the dashboards show the built-in values again.
+            await formulas.SaveEngineConfigAsync(new EngineConfigEdit("code"), "admin", default);
+            var back = await Shown();
+            foreach (var id in weeks) Assert.Equal(coded[id].Select(k => k.Value), back[id].Select(k => k.Value));
+            Assert.All(await db.KpiWeeks.AsNoTracking().ToListAsync(), w => Assert.Null(w.CodedKpisJson));
+        }
+        finally
+        {
+            await db.DisposeAsync();
+            await conn.DisposeAsync();
+            data.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task Preview_of_a_draft_changes_the_formula_value_but_not_the_coded_one()
     {
         var folder = SamplesFolder();

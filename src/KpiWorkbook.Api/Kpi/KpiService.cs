@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using KpiWorkbook.Api.Data;
+using KpiWorkbook.Api.Formula;
 using Microsoft.EntityFrameworkCore;
 
 namespace KpiWorkbook.Api.Kpi;
@@ -411,7 +412,8 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     public async Task<string> ResultJsonAsync(Guid id, CancellationToken ct)
     {
         var week = await db.KpiWeeks.AsNoTracking().FirstOrDefaultAsync(w => w.Id == id, ct) ?? throw AppError.NotFound("The week");
-        if (!string.IsNullOrEmpty(week.ResultJson) && week.CalcVersion >= KpiCalculator.Version) return week.ResultJson;
+        if (!string.IsNullOrEmpty(week.ResultJson) && week.CalcVersion >= KpiCalculator.Version
+            && (week.Imported || (week.CodedKpisJson is not null) == (await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine))) return week.ResultJson;
         return JsonSerializer.Serialize((await RecalculateHospitalAsync(week.HospitalId, ct))[id], Json);
     }
 
@@ -819,10 +821,16 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         foreach (var id in await db.Hospitals.Select(h => h.Id).ToListAsync(ct)) await RecalculateHospitalAsync(id, ct);
     }
 
-    /// <summary>On start: recalculate the hospitals with a result from an older version of the calculation.</summary>
+    /// <summary>
+    /// On start: recalculate the hospitals with a result from an older version of the calculation, or from the other calculation
+    /// source than Engine settings chooses (a week the KPI Engine calculated keeps the built-in values in CodedKpisJson).
+    /// </summary>
     public async Task RecalculateOutdatedAsync(CancellationToken ct)
     {
-        foreach (var id in await db.KpiWeeks.Where(w => w.CalcVersion < KpiCalculator.Version).Select(w => w.HospitalId).Distinct().ToListAsync(ct))
+        var engine = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine;
+        foreach (var id in await db.KpiWeeks
+                     .Where(w => w.CalcVersion < KpiCalculator.Version || (!w.Imported && (engine ? w.CodedKpisJson == null : w.CodedKpisJson != null)))
+                     .Select(w => w.HospitalId).Distinct().ToListAsync(ct))
             await RecalculateHospitalAsync(id, ct);
     }
 
@@ -855,9 +863,13 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
         var ssi = (await db.KpiSsiRows.AsNoTracking().Where(r => ids.Contains(r.WeekId)).OrderBy(r => r.RowNo).ToListAsync(ct))
             .Select(r => new SsiRow(r, startOf[r.WeekId])).ToList();
         var byWeek = pool.GroupBy(p => p.Row.WeekId).ToDictionary(g => g.Key, g => g.ToList());
+        // Engine settings: with the KPI Engine as the calculation source, the published formulas give the KPI values.
+        var formulas = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine ? await KpiFormulaStore.PublishedAsync(db, ct) : null;
+        var engine = formulas is null ? null : new FormulaEngine(formulas.Datasets, formulas.Parameters, new FormulaHospital(cfg, pool, ssi));
         foreach (var week in weeks)
         {
             KpiWeekResult result;
+            string? codedKpis = null;
             if (week.Imported)
             {
                 var values = string.IsNullOrEmpty(week.ImportedValuesJson) ? [] : JsonSerializer.Deserialize<Dictionary<string, double?>>(week.ImportedValuesJson, Json) ?? [];
@@ -868,6 +880,12 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                 var approvals = await db.KpiApprovalRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct);
                 var cancellations = await db.KpiCancellationRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct);
                 result = KpiCalculator.Calculate(week, byWeek.GetValueOrDefault(week.Id) ?? [], pool, ssi, approvals, cancellations, Entries(week), cfg);
+                if (engine is not null)
+                {
+                    codedKpis = JsonSerializer.Serialize(result.Kpis, Json);
+                    result = WithFormulas(result, engine.Week(new FormulaWeekInputs(week, byWeek.GetValueOrDefault(week.Id) ?? [], approvals, cancellations, Entries(week))),
+                        formulas!.Formulas, cfg);
+                }
             }
             var metrics = JsonSerializer.Serialize(new
             {
@@ -876,10 +894,57 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             }, Json);
             var full = JsonSerializer.Serialize(result, Json);
             await db.KpiWeeks.Where(w => w.Id == week.Id).ExecuteUpdateAsync(s => s.SetProperty(w => w.MetricsJson, metrics).SetProperty(w => w.ResultJson, full)
-                .SetProperty(w => w.CalcVersion, KpiCalculator.Version), ct);
+                .SetProperty(w => w.CodedKpisJson, codedKpis).SetProperty(w => w.CalcVersion, KpiCalculator.Version), ct);
             results[week.Id] = result;
         }
         return results;
+    }
+
+    /// <summary>
+    /// The week's KPI values from the KPI Engine's published formulas, in place of the built-in ones. Everything else (the
+    /// dashboards' tables and the data checks) stays as the built-in calculation gave it. A formula that fails on the week keeps
+    /// the built-in value, and the data checks say so; a KPI without a measuring formula (not measured) keeps it too.
+    /// </summary>
+    public static KpiWeekResult WithFormulas(KpiWeekResult coded, FormulaWeek ctx, IReadOnlyDictionary<string, FormulaDef> formulas, KpiCalculator.Config cfg)
+    {
+        var aggs = coded.Kpis.ToDictionary(k => k.Code, k => (k.Agg, k.Detail));
+        var failed = new List<string>();
+        foreach (var k in coded.Kpis)
+        {
+            if (!formulas.TryGetValue(k.Code, out var f) || f.Mode == FormulaOps.NotMeasured) continue;
+            try
+            {
+                var o = ctx.Evaluate(f);
+                var basis = o.Agg.Kind switch { "rate" => (int)Math.Round(o.Agg.Den), "mean" => o.Agg.N, "median" => o.Agg.Samples?.Length ?? 0, _ => (int)o.Agg.Sum };
+                var same = (o.Value is null ? k.Value is null : k.Value is not null && Math.Abs(o.Value.Value - k.Value.Value) <= 1e-9 * Math.Max(1, Math.Abs(k.Value.Value)))
+                    && basis == k.Basis;
+                aggs[k.Code] = (o.Agg, o.Detail ?? (same ? k.Detail : DefaultDetail(o.Agg)));
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { failed.Add($"{k.Code}: {e.Message}"); }
+        }
+        var values = KpiCalculator.Values(cfg, aggs);
+        var checks = coded.Checks;
+        if (failed.Count > 0)
+            checks = [.. checks, new KpiCheck("KPI Engine formulas", $"{failed.Count} could not be calculated: built-in value used", "LOOK", string.Join(" · ", failed))];
+        return coded with { Week = coded.Week with { Kpis = values.ToDictionary(v => v.Code, v => v.Value) }, Kpis = values, Checks = checks };
+    }
+
+    /// <summary>The detail line of a formula without its own detail template.</summary>
+    private static string? DefaultDetail(KpiAgg a) => a.Kind switch
+    {
+        "rate" => $"{a.Num:N0} of {a.Den:N0}",
+        "mean" => $"{a.N:N0} values",
+        "median" => $"{a.Samples?.Length ?? 0:N0} values",
+        _ => null,
+    };
+
+    /// <summary>The week's built-in KPI values, whichever calculation gave its result (see CodedKpisJson).</summary>
+    public async Task<List<KpiValue>> CodedKpisAsync(Guid id, CancellationToken ct)
+    {
+        var json = await ResultJsonAsync(id, ct);
+        var coded = await db.KpiWeeks.AsNoTracking().Where(w => w.Id == id).Select(w => w.CodedKpisJson).FirstOrDefaultAsync(ct);
+        return coded is not null ? JsonSerializer.Deserialize<List<KpiValue>>(coded, Json) ?? []
+            : JsonSerializer.Deserialize<KpiWeekResult>(json, Json)?.Kpis ?? [];
     }
 
     public static KpiWeekEntries Entries(KpiWeek w) =>

@@ -47,7 +47,11 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         var id = Guid.TryParse(ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var g) ? g : Guid.Empty;
         var db = ctx.HttpContext.RequestServices.GetRequiredService<KpiDbContext>();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
-        if (DateTime.UtcNow - issued > TimeSpan.FromHours(8) || user is null || UserService.Stamp(user) != ctx.Principal?.FindFirstValue("stamp"))
+        // A "sign in as" session also needs the group admin behind it to be unchanged.
+        var actorOk = !Guid.TryParse(ctx.Principal?.FindFirstValue(Endpoints.ActorClaim), out var actorId)
+            || (Endpoints.ActorWithinLimit(ctx.Principal!, DateTime.UtcNow)
+                && Endpoints.ActorStillValid(await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId), ctx.Principal!));
+        if (DateTime.UtcNow - issued > TimeSpan.FromHours(8) || user is null || UserService.Stamp(user) != ctx.Principal?.FindFirstValue("stamp") || !actorOk)
         {
             ctx.RejectPrincipal();
             await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -99,6 +103,14 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
+// A "sign in as" session only looks: nothing is changed under another user's name. Signing out still works.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.HasClaim(c => c.Type == Endpoints.ActorClaim) && !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method)
+        && !ctx.Request.Path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase))
+        throw AppError.Forbidden("You are signed in as another user to look only: sign out, then sign in as yourself to make changes.");
+    await next();
+});
 app.MapApi();
 app.MapFallback("/api/{**rest}", () => Results.NotFound(new { error = new { code = "NOT_FOUND", message = "No such API route." } }));
 app.MapFallbackToFile("index.html");

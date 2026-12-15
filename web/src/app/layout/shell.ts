@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -70,7 +70,7 @@ const GROUPS: NavGroup[] = [
           </a>
           <button class="icon-btn close" type="button" (click)="menuOpen.set(false)" aria-label="Close menu"><v-icon name="close" /></button>
         </div>
-        <div class="nav-scroll">
+        <div class="nav-scroll" #navScroll (scroll)="saveNavScroll()">
           @for (g of groups(); track g.label) {
             <div class="group" role="presentation"><span>{{ g.label }}</span></div>
             @for (i of g.items; track i.path) {
@@ -85,7 +85,8 @@ const GROUPS: NavGroup[] = [
         <div class="me">
           <span class="avatar" aria-hidden="true" [attr.title]="rail() ? auth.user()?.displayName : null">{{ initials() }}</span>
           <span class="who"><strong>{{ auth.user()?.displayName }}</strong><small>{{ auth.user()?.userName }} · {{ auth.accessLabel(hospitals.current()?.name) }}</small></span>
-          <button class="icon-btn quiet" type="button" (click)="auth.logout()" aria-label="Sign out" title="Sign out"><v-icon name="logout" /></button>
+          <button class="icon-btn quiet" type="button" (click)="auth.logout()" aria-label="Sign out"
+            [title]="auth.user()?.signedInBy ? 'Signed in as this user to look only. Sign out, then sign in as yourself' : 'Sign out'"><v-icon name="logout" /></button>
         </div>
       </nav>
       <div class="scrim" (click)="menuOpen.set(false)" aria-hidden="true"></div>
@@ -224,6 +225,40 @@ export class Shell {
   hospitals = inject(HospitalStore);
   private router = inject(Router);
   menuOpen = signal(false);
+
+  // ── The menu's scroll position, kept for this tab across page reloads ──
+  private static readonly NavScrollKey = 'kpi.navScroll';
+  private navScroll = viewChild<ElementRef<HTMLElement>>('navScroll');
+  /** True while the saved position is being put back (the menu grows once the user is known): its scroll events are not saved. */
+  private restoringNav = false;
+  saveNavScroll(): void {
+    const el = this.navScroll()?.nativeElement;
+    if (!el || this.restoringNav) return;
+    try { sessionStorage.setItem(Shell.NavScrollKey, String(Math.round(el.scrollTop))); } catch { /* storage unavailable */ }
+  }
+  private restoreNavScroll(): void {
+    const el = this.navScroll()?.nativeElement;
+    let want = 0;
+    try { want = Number(sessionStorage.getItem(Shell.NavScrollKey)) || 0; } catch { /* storage unavailable */ }
+    if (!el || want <= 0) return;
+    this.restoringNav = true;
+    // Apply it again as the menu's items appear, until it holds or the user scrolls it.
+    const ro = new ResizeObserver(() => apply());
+    const stop = () => {
+      this.restoringNav = false;
+      ro.disconnect();
+      for (const t of ['wheel', 'touchstart', 'keydown', 'pointerdown']) el.removeEventListener(t, stop);
+    };
+    const apply = () => { el.scrollTop = want; if (Math.abs(el.scrollTop - want) < 1) stop(); };
+    for (const t of ['wheel', 'touchstart', 'keydown', 'pointerdown']) el.addEventListener(t, stop, { passive: true });
+    ro.observe(el);
+    for (const c of Array.from(el.children)) ro.observe(c);
+    apply();
+    const timer = setTimeout(stop, 3000);
+    this.destroyRef.onDestroy(() => { clearTimeout(timer); stop(); });
+  }
+  private destroyRef = inject(DestroyRef);
+  private readonly navRestore = afterNextRender(() => this.restoreNavScroll());
   /** The menu shrunk to icons (wide screens), remembered per browser. */
   rail = signal(Shell.savedRail());
   private static savedRail(): boolean { try { return localStorage.getItem('kpi.rail') === '1'; } catch { return false; } }

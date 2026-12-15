@@ -74,14 +74,14 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
 
     // ── Loading ──────────────────────────────────────────────────────────────
 
-    private static StepDef ToDef(KpiDatasetStep s) => new(s.Op, s.Expr, s.KeyExpr, s.OrderExpr, s.Alias, s.RefDataset, s.RefKeyExpr, s.Notes);
-    private static StepDef ToDef(StepEdit s) => new(s.Op, N(s.Expr), N(s.KeyExpr), N(s.OrderExpr), N(s.Alias), N(s.RefDataset), N(s.RefKeyExpr), N(s.Notes));
-    private static string? N(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    internal static StepDef ToDef(KpiDatasetStep s) => new(s.Op, s.Expr, s.KeyExpr, s.OrderExpr, s.Alias, s.RefDataset, s.RefKeyExpr, s.Notes);
+    internal static StepDef ToDef(StepEdit s) => new(s.Op, N(s.Expr), N(s.KeyExpr), N(s.OrderExpr), N(s.Alias), N(s.RefDataset), N(s.RefKeyExpr), N(s.Notes));
+    internal static string? N(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    private static FormulaDef ToDef(string code, string aggregation, FormulaEdit f) => new(code, aggregation, f.Mode, N(f.DatasetKey), N(f.FilterExpr), N(f.NumeratorExpr),
+    internal static FormulaDef ToDef(string code, string aggregation, FormulaEdit f) => new(code, aggregation, f.Mode, N(f.DatasetKey), N(f.FilterExpr), N(f.NumeratorExpr),
         N(f.DenominatorExpr), N(f.ValueExpr), N(f.MinExpr), f.MinInclusive, N(f.MaxExpr), f.MaxInclusive, N(f.DetailTemplate));
 
-    private static FormulaEdit ToEdit(KpiFormula f) => new(f.Mode, f.DatasetKey, f.FilterExpr, f.NumeratorExpr, f.DenominatorExpr, f.ValueExpr, f.MinExpr,
+    internal static FormulaEdit ToEdit(KpiFormula f) => new(f.Mode, f.DatasetKey, f.FilterExpr, f.NumeratorExpr, f.DenominatorExpr, f.ValueExpr, f.MinExpr,
         f.MinInclusive, f.MaxExpr, f.MaxInclusive, f.DetailTemplate, f.Notes);
 
     private static FormulaVersionDto ToDto(KpiFormula f) => new(f.Id, f.Version, f.Status, ToEdit(f), f.CreatedBy, f.CreatedAt, f.PublishedBy, f.PublishedAt,
@@ -93,36 +93,11 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
     private static DefinitionDto ToDto(KpiDefinition d) => new(d.Code, d.Group, d.Name, d.Unit, d.Better, d.Aggregation, d.Method, d.SourceText, d.Rolling,
         d.SortOrder, d.Engine, d.SeedHash != KpiFormulaSeed.HashOf(d), d.UpdatedBy, d.UpdatedAt);
 
-    /// <summary>The published datasets, with drafts given for a preview on top.</summary>
-    private async Task<Dictionary<string, DatasetDef>> DatasetsAsync(IReadOnlyDictionary<string, DatasetEdit>? overrides, CancellationToken ct)
-    {
-        var sets = await db.KpiDatasets.AsNoTracking().Where(d => d.Status == Published).ToListAsync(ct);
-        var ids = sets.Select(s => s.Id).ToList();
-        var steps = (await db.KpiDatasetSteps.AsNoTracking().Where(s => ids.Contains(s.DatasetId)).ToListAsync(ct)).ToLookup(s => s.DatasetId);
-        var result = sets.ToDictionary(d => d.Key, d => new DatasetDef(d.Key, d.Name, d.Description, d.BaseKey, steps[d.Id].OrderBy(s => s.Order).Select(ToDef).ToList()),
-            StringComparer.OrdinalIgnoreCase);
-        if (overrides is not null)
-            foreach (var (k, e) in overrides) result[k] = new DatasetDef(k, e.Name, e.Description, e.BaseKey.Trim(), e.Steps.Select(ToDef).ToList());
-        return result;
-    }
-
-    /// <summary>Parameter values (stored, with a preview's overrides on top).</summary>
-    private async Task<Dictionary<string, object?>> ParametersAsync(IReadOnlyDictionary<string, JsonElement>? overrides, CancellationToken ct)
-    {
-        var rows = await db.KpiParameters.AsNoTracking().ToListAsync(ct);
-        var result = rows.ToDictionary(p => p.Key, p => KpiFormulaSeed.ParamValue(p.Type, p.ValueJson), StringComparer.OrdinalIgnoreCase);
-        if (overrides is not null)
-            foreach (var (k, v) in overrides)
-                if (rows.FirstOrDefault(p => string.Equals(p.Key, k, StringComparison.OrdinalIgnoreCase)) is { } p) result[p.Key] = KpiFormulaSeed.ParamValue(p.Type, v.GetRawText());
-        return result;
-    }
-
-    private async Task<Dictionary<string, FormulaDef>> PublishedFormulasAsync(CancellationToken ct)
-    {
-        var aggs = await db.KpiDefinitions.AsNoTracking().ToDictionaryAsync(d => d.Code, d => d.Aggregation, ct);
-        return (await db.KpiFormulas.AsNoTracking().Where(f => f.Status == Published).ToListAsync(ct))
-            .Where(f => aggs.ContainsKey(f.Code)).ToDictionary(f => f.Code, f => ToDef(f.Code, aggs[f.Code], ToEdit(f)), StringComparer.OrdinalIgnoreCase);
-    }
+    private Task<Dictionary<string, DatasetDef>> DatasetsAsync(IReadOnlyDictionary<string, DatasetEdit>? overrides, CancellationToken ct) =>
+        KpiFormulaStore.DatasetsAsync(db, overrides, ct);
+    private Task<Dictionary<string, object?>> ParametersAsync(IReadOnlyDictionary<string, JsonElement>? overrides, CancellationToken ct) =>
+        KpiFormulaStore.ParametersAsync(db, overrides, ct);
+    private Task<Dictionary<string, FormulaDef>> PublishedFormulasAsync(CancellationToken ct) => KpiFormulaStore.PublishedFormulasAsync(db, ct);
 
     private async Task<FormulaChecker> CheckerAsync(IReadOnlyDictionary<string, DatasetEdit>? overrides, CancellationToken ct) =>
         new(await DatasetsAsync(overrides, ct), await db.KpiParameters.AsNoTracking().Select(p => p.Key).ToListAsync(ct));
@@ -146,9 +121,10 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         await db.KpiCancellationRows.AsNoTracking().Where(r => r.WeekId == week.Id).OrderBy(r => r.RowNo).ToListAsync(ct),
         KpiService.Entries(week));
 
-    private async Task<KpiWeekResult?> CodedAsync(KpiWeek week, CancellationToken ct)
+    /// <summary>The week's built-in KPI values: what the formulas are compared with, whichever calculation the dashboards use.</summary>
+    private async Task<List<KpiValue>?> CodedAsync(KpiWeek week, CancellationToken ct)
     {
-        try { return JsonSerializer.Deserialize<KpiWeekResult>(await kpi.ResultJsonAsync(week.Id, ct), KpiService.Json); }
+        try { return await kpi.CodedKpisAsync(week.Id, ct); }
         catch (AppError) { return null; }
     }
 
@@ -195,11 +171,14 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         var defs = await db.KpiDefinitions.AsNoTracking().OrderBy(d => d.SortOrder).ToListAsync(ct);
         var formulas = await db.KpiFormulas.AsNoTracking().Where(f => f.Status != Archived).ToListAsync(ct);
         var parity = await db.KpiParityResults.AsNoTracking().ToDictionaryAsync(p => p.Code, ct);
+        var live = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine;
         return defs.Select(d =>
         {
             var pub = formulas.FirstOrDefault(f => f.Code == d.Code && f.Status == Published);
             var draft = formulas.FirstOrDefault(f => f.Code == d.Code && f.Status == Draft);
-            return new FormulaListItem(ToDto(d), pub?.Version, draft is not null, (draft ?? pub)?.DatasetKey, (draft ?? pub)?.Mode ?? "", Parity(parity.GetValueOrDefault(d.Code)));
+            // What the dashboards use for the KPI: its formula when the engine is the source (a KPI not measured keeps the built-in "no data").
+            var dto = ToDto(d) with { Engine = live && pub is not null && pub.Mode != FormulaOps.NotMeasured ? "formula" : "code" };
+            return new FormulaListItem(dto, pub?.Version, draft is not null, (draft ?? pub)?.DatasetKey, (draft ?? pub)?.Mode ?? "", Parity(parity.GetValueOrDefault(d.Code)));
         }).ToList();
     }
 
@@ -230,7 +209,9 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
             foreach (var k in chain.Where(sets.ContainsKey)) foreach (var p in ParamsIn(sets[k])) Add(p, k);
         }
         var parity = await db.KpiParityResults.AsNoTracking().FirstOrDefaultAsync(p => p.Code == d.Code, ct);
-        return new FormulaDetail(ToDto(d), pub is null ? null : ToDto(pub), draft is null ? null : ToDto(draft), versions.Select(ToDto).ToList(), chain, parameters, problems, Parity(parity), sources);
+        var live = await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine;
+        var defDto = ToDto(d) with { Engine = live && pub is not null && pub.Mode != FormulaOps.NotMeasured ? "formula" : "code" };
+        return new FormulaDetail(defDto, pub is null ? null : ToDto(pub), draft is null ? null : ToDto(draft), versions.Select(ToDto).ToList(), chain, parameters, problems, Parity(parity), sources);
     }
 
     private static readonly string[] Units = ["%", "days", "min", "hours", "count"];
@@ -281,6 +262,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         await db.SaveChangesAsync(ct);
         await db.KpiParityResults.Where(p => p.Code == d.Code).ExecuteDeleteAsync(ct);
         db.ChangeTracker.Clear();
+        await RecalculateIfLiveAsync(ct);
         return await GetAsync(code, ct);
     }
 
@@ -390,6 +372,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         await db.SaveChangesAsync(ct);
         await db.KpiParityResults.ExecuteDeleteAsync(ct); // the results may have changed: check again
         db.ChangeTracker.Clear();
+        await RecalculateIfLiveAsync(ct);
         return await GetDatasetAsync(key, ct);
     }
 
@@ -428,8 +411,21 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         if (!CalculationSources.Contains(value)) throw AppError.Invalid("The calculation source must be code or engine.");
         var s = await db.KpiEngineSettings.FirstOrDefaultAsync(x => x.Key == CalculationSourceKey, ct);
         if (s is null) db.KpiEngineSettings.Add(s = new KpiEngineSetting { Key = CalculationSourceKey });
-        if (s.Value != value) { s.Value = value; s.UpdatedBy = user; s.UpdatedAt = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
+        if (s.Value != value)
+        {
+            (s.Value, s.UpdatedBy, s.UpdatedAt) = (value, user, DateTime.UtcNow);
+            await db.SaveChangesAsync(ct);
+            db.ChangeTracker.Clear();
+            // Every stored week again, with the chosen calculation: the dashboards read the stored results.
+            await kpi.RecalculateAllAsync(ct);
+        }
         return await EngineConfigAsync(ct);
+    }
+
+    /// <summary>With the KPI Engine as the calculation source, a published change changes the dashboards: calculate every week again.</summary>
+    private async Task RecalculateIfLiveAsync(CancellationToken ct)
+    {
+        if (await KpiFormulaStore.SourceAsync(db, ct) == KpiFormulaStore.Engine) await kpi.RecalculateAllAsync(ct);
     }
 
     // ── Parameters ───────────────────────────────────────────────────────────
@@ -490,6 +486,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         await db.SaveChangesAsync(ct);
         await db.KpiParityResults.ExecuteDeleteAsync(ct);
         db.ChangeTracker.Clear();
+        await RecalculateIfLiveAsync(ct);
         return await ParametersListAsync(ct);
     }
 
@@ -595,7 +592,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         var engine = new FormulaEngine(sets, parameters, fh);
         var ctx = engine.Week(await WeekInputsAsync(week, fh, ct));
         var coded = await CodedAsync(week, ct);
-        var codedValue = formula is null ? null : coded?.Kpis.FirstOrDefault(k => k.Code == formula.Code);
+        var codedValue = formula is null ? null : coded?.FirstOrDefault(k => k.Code == formula.Code);
         PreviewCoded? codedDto = codedValue is null ? null : new PreviewCoded(codedValue.Value, codedValue.Numerator, codedValue.Denominator, codedValue.Basis, codedValue.Detail);
 
         List<PreviewDataset> Funnel(IEnumerable<string> keys) => keys.Where(k => ctx.Traces.ContainsKey(k)).Select(k =>
@@ -629,7 +626,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
             var series = new List<PreviewSeriesPoint>();
             foreach (var w in weeks.Where(w => !w.Imported).OrderByDescending(w => w.WeekStart).Take(Math.Clamp(r.Weeks ?? 8, 1, 26)).Reverse())
             {
-                var c = (await CodedAsync(w, ct))?.Kpis.FirstOrDefault(k => k.Code == formula.Code);
+                var c = (await CodedAsync(w, ct))?.FirstOrDefault(k => k.Code == formula.Code);
                 try
                 {
                     var v = w.Id == week.Id ? o.Value : engine.Week(await WeekInputsAsync(w, fh, ct)).Evaluate(formula).Value;
@@ -685,7 +682,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
                 var ctx = engine.Week(await WeekInputsAsync(week, fh, ct));
                 foreach (var (code, f) in formulas)
                 {
-                    var c = coded.Kpis.FirstOrDefault(k => k.Code == code);
+                    var c = coded.FirstOrDefault(k => k.Code == code);
                     var t = tally[code];
                     t.Weeks++;
                     try

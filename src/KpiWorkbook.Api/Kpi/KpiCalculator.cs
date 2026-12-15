@@ -619,7 +619,7 @@ public static class KpiCalculator
     }
 
     /// <summary>Every KPI of the catalog from its aggregate, with its target and status.</summary>
-    private static List<KpiValue> Values(Config cfg, Dictionary<string, (KpiAgg Agg, string? Detail)> aggs) => KpiCatalog.All.Select(d =>
+    public static List<KpiValue> Values(Config cfg, Dictionary<string, (KpiAgg Agg, string? Detail)> aggs) => KpiCatalog.All.Select(d =>
     {
         var (agg, detail) = aggs.TryGetValue(d.Code, out var x) ? x : (new KpiAgg(d.Agg), null);
         var v = agg.Value;

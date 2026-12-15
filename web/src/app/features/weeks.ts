@@ -65,8 +65,8 @@ interface Dropped { file: File; found: InspectFile | null; kind: Kind | ''; }
 const KINDS: { kind: Kind; label: string; required: boolean }[] = [
   { kind: 'admissions', label: 'Consolidated Admission Requests', required: true },
   { kind: 'approvals', label: 'Approval Desk report', required: true },
-  { kind: 'cancellations', label: 'Same-day cancellations', required: false },
   { kind: 'ssi', label: 'SSI report', required: false },
+  { kind: 'cancellations', label: 'Same-day cancellations', required: false },
 ];
 
 /** Drop the week's files together: each one is recognised by its content, then confirmed and uploaded in one go. */
@@ -119,7 +119,7 @@ const KINDS: { kind: Kind; label: string; required: boolean }[] = [
           <button type="button" class="target" (click)="picker.click()" [disabled]="busy()">
             <v-icon name="data-import" [size]="26" />
             <span><strong>{{ over() ? 'Drop the files' : 'Drop the week’s files here' }}</strong> or <u>browse</u> (select them together)</span>
-            <span class="faint">Consolidated Admission Requests · Approval Desk report · Same-day cancellations (optional) · SSI report (optional) — {{ ACCEPT.join(' · ') }}</span>
+            <span class="faint">Consolidated Admission Requests · Approval Desk report · SSI report (optional) · Same-day cancellations (optional) — {{ ACCEPT.join(' · ') }}</span>
           </button>
         </div>
 
@@ -688,8 +688,8 @@ export class WeekDetailsPage {
     return [
       { kind: 'admissions', label: '1 · Consolidated Admission Requests', name: r.week.admissionFile, rows: r.week.admissionRows },
       { kind: 'approvals', label: '2 · Approval Desk report', name: r.week.approvalFile, rows: r.week.approvalRows },
-      { kind: 'cancellations', label: '3 · Same-day cancellations', name: r.week.cancellationFile, rows: r.week.cancellationRows },
-      { kind: 'ssi', label: '4 · SSI report', name: r.week.ssiFile, rows: r.week.ssiRows },
+      { kind: 'ssi', label: '3 · SSI report', name: r.week.ssiFile, rows: r.week.ssiRows },
+      { kind: 'cancellations', label: '4 · Same-day cancellations', name: r.week.cancellationFile, rows: r.week.cancellationRows },
     ];
   }
 

@@ -4,7 +4,10 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Api } from '../core/api';
+import { EngineSource } from '../core/engine-source';
 import { HospitalStore } from '../core/hospital';
+
+export { EngineSource };
 import { DatasetEdit, ExprKind, FormulaCatalog, FormulaProblem, PreviewResult, ValidateResult, fmtValue } from './kpi-formulas.models';
 
 interface Suggestion { text: string; insert: string; hint: string; }
@@ -210,29 +213,29 @@ export class ExprInput {
           <div class="pv-v"><span class="faint">This formula</span><strong>{{ fmt(r.value) }}</strong>
             @if (r.numerator !== null) { <span class="faint">{{ r.numerator | number:'1.0-2' }} ÷ {{ r.denominator | number:'1.0-2' }}</span> }
             @else if (r.basis !== null) { <span class="faint">n = {{ r.basis }}</span> }</div>
-          <div class="pv-v"><span class="faint">Dashboards (coded)</span><strong>{{ fmt(r.coded?.value) }}</strong>
+          <div class="pv-v"><span class="faint">Built-in code</span><strong>{{ fmt(r.coded?.value) }}</strong>
             @if (r.coded?.numerator !== null && r.coded?.numerator !== undefined) { <span class="faint">{{ r.coded!.numerator }} ÷ {{ r.coded!.denominator }}</span> }
             @else if (r.coded?.basis !== null && r.coded?.basis !== undefined) { <span class="faint">n = {{ r.coded!.basis }}</span> }</div>
           <div class="pv-m">
-            @if (r.match === true) { <span class="chip good">Same as the dashboards</span> }
-            @else if (r.match === false) { <span class="chip warn">Differs from the dashboards</span> }
+            @if (r.match === true) { <span class="chip good">Same as the built-in code</span> }
+            @else if (r.match === false) { <span class="chip warn">Differs from the built-in code</span> }
           </div>
         </div>
         @if (r.detail) { <p class="pv-detail"><span class="faint">Detail:</span> {{ r.detail }}</p> }
-        @if (r.coded?.detail && r.coded?.detail !== r.detail) { <p class="pv-detail faint">Dashboards: {{ r.coded!.detail }}</p> }
+        @if (r.coded?.detail && r.coded?.detail !== r.detail) { <p class="pv-detail faint">Built-in code: {{ r.coded!.detail }}</p> }
 
         @if (r.series.length > 1) {
           <h3>Last {{ r.series.length }} weeks</h3>
-          <svg class="pv-chart" [attr.viewBox]="'0 0 ' + W + ' ' + H" role="img" aria-label="This formula and the dashboards' value, week by week">
+          <svg class="pv-chart" [attr.viewBox]="'0 0 ' + W + ' ' + H" role="img" aria-label="This formula and the built-in code's value, week by week">
             <polyline class="coded" [attr.points]="line(r.series, 'coded')" />
             <polyline class="draft" [attr.points]="line(r.series, 'value')" />
             @for (p of r.series; track p.weekId; let i = $index) {
               <circle [attr.cx]="x(i, r.series.length)" [attr.cy]="y(p.value, r.series)" r="3" [class.off]="!p.match" />
             }
           </svg>
-          <p class="legend"><span class="sw draft"></span>This formula <span class="sw coded"></span>Dashboards</p>
+          <p class="legend"><span class="sw draft"></span>This formula <span class="sw coded"></span>Built-in code</p>
           <table class="pv-t">
-            <thead><tr><th>Week</th><th class="n">Formula</th><th class="n">Dashboards</th><th></th></tr></thead>
+            <thead><tr><th>Week</th><th class="n">Formula</th><th class="n">Built-in code</th><th></th></tr></thead>
             <tbody>@for (p of r.series; track p.weekId) {
               <tr><td>{{ p.title }}</td><td class="n">{{ fmt(p.value) }}</td><td class="n">{{ fmt(p.coded) }}</td>
                 <td>@if (p.error) { <span class="chip bad" [title]="p.error">error</span> } @else if (p.match) { <span class="good">✓</span> } @else { <span class="warn">≠</span> }</td></tr>
@@ -467,7 +470,7 @@ export class EngineGuideButton {
             <span class="n-k">KPIs @if (area() === 'kpis') { <em>you are here</em> }</span>
             <span class="n-d">How those rows become the figure: a rate, mean, median or count</span></a>
           <span class="arr" aria-hidden="true">→</span>
-          <div class="node out" role="listitem"><span class="n-k">The figure</span><span class="n-d">Compared with the dashboards' value</span></div>
+          <div class="node out" role="listitem"><span class="n-k">The figure</span><span class="n-d">Checked against the built-in code's value</span></div>
         </div>
         <a class="param" routerLink="/kpi-engine/parameters" [class.here]="area() === 'parameters'">
           <span class="n-k">Parameters @if (area() === 'parameters') { <em>you are here</em> }</span>
@@ -475,18 +478,25 @@ export class EngineGuideButton {
 
         <div class="cols">
           <div class="today">
-            <h3><span class="dot" aria-hidden="true"></span> The dashboards are not affected</h3>
-            <p>They are still calculated by the app's built-in code. These formulas are a full copy of it. The <strong>parity check</strong>
-              runs each formula on every stored week and compares it with the built-in figure: <span class="chip good">✓ 10/10 weeks</span>
-              means they agreed every time. A later release can switch a KPI to its formula once its parity holds.</p>
+            @if (source.live()) {
+              <h3><span class="dot" aria-hidden="true"></span> The dashboards use these formulas</h3>
+              <p><a routerLink="/kpi-engine/settings">Engine settings</a> has the KPI Engine as the calculation source: the dashboards show what the
+                published formulas give, and publishing a change recalculates every week. The <strong>parity check</strong> still compares each formula
+                with the app's built-in code: <span class="chip good">✓ 10/10 weeks</span> means they agreed every time.</p>
+            } @else {
+              <h3><span class="dot" aria-hidden="true"></span> The dashboards are not affected</h3>
+              <p>They use the app's built-in code (<a routerLink="/kpi-engine/settings">Engine settings</a>). These formulas are a full copy of it. The
+                <strong>parity check</strong> runs each formula on every stored week and compares it with the built-in figure: <span class="chip good">✓ 10/10 weeks</span>
+                means they agreed every time. Switch to the formulas in Engine settings once their parity holds.</p>
+            }
           </div>
           <div>
             <h3>Making a change</h3>
             <ol class="steps">
               <li><b>Edit</b><span>Fields, <code>&#64;parameters</code> and functions autocomplete; errors show where they are.</span></li>
-              <li><b>Preview</b><span>Any hospital and stored week, next to the dashboards' value.</span></li>
+              <li><b>Preview</b><span>Any hospital and stored week, next to the built-in code's value.</span></li>
               <li><b>Save draft</b><span>Kept for later; nothing else changes.</span></li>
-              <li><b>Publish</b><span>Becomes the current version. Earlier ones stay in History to restore.</span></li>
+              <li><b>Publish</b><span>Becomes the current version{{ source.live() ? ' and the dashboards are recalculated' : '' }}. Earlier ones stay in History to restore.</span></li>
             </ol>
           </div>
         </div>
@@ -498,7 +508,7 @@ export class EngineGuideButton {
               @case ('kpis') {
                 <li>Open a KPI to see and edit its calculation, its preview and its history.</li>
                 <li><b>Parity</b> shows the last check for each KPI. <b>Run parity check</b> runs it again on every stored week, for example after publishing a change.</li>
-                <li><b>Calculated by</b> says what the dashboards use for that KPI. Today it is the built-in code for all of them.</li>
+                <li><b>Calculated by</b> says what the dashboards use for that KPI: {{ source.live() ? 'its KPI Engine formula' : 'the built-in code' }}, as set in Engine settings.</li>
               }
               @case ('kpi') {
                 <li><b>Calculation</b>: choose how it is worked out, the dataset it reads and the expressions for each part.</li>
@@ -516,9 +526,9 @@ export class EngineGuideButton {
                 <li>Publishing changes every KPI listed under "Used by".</li>
               }
               @case ('config') {
-                <li><b>Calculation source</b> records whether the app should use the built-in code or the KPI Engine formulas.</li>
-                <li>It is a stored choice only for now: the dashboards keep the built-in code until a later release reads it.</li>
-                <li>Before choosing the formulas, check that every KPI matches on the KPIs page.</li>
+                <li><b>Calculation source</b> sets what the dashboards, group overview, trends and Excel export calculate the KPIs with.</li>
+                <li>Switching recalculates every stored week. Run the parity check first: every KPI should match the built-in code.</li>
+                <li>The tables by clinic, doctor and room, and the data checks, always come from the built-in code.</li>
               }
               @case ('parameters') {
                 <li>A change applies to every formula that uses the parameter. <b>Used by</b> lists them.</li>
@@ -575,5 +585,7 @@ export class EngineGuideButton {
 export class EngineGuide {
   page = input.required<EnginePage>();
   open = model(false);
+  source = inject(EngineSource);
+  constructor() { effect(() => { if (this.open()) untracked(() => this.source.load()); }); }
   area = computed(() => ({ kpis: 'kpis', kpi: 'kpis', datasets: 'datasets', dataset: 'datasets', parameters: 'parameters', config: null } as const)[this.page()]);
 }

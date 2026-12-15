@@ -52,6 +52,12 @@ public class KpiWeek
     public string? MetricsJson { get; set; }
     /// <summary>The whole calculated result (every dashboard), so a dashboard opens without recalculating.</summary>
     public string? ResultJson { get; set; }
+    /// <summary>
+    /// The built-in calculation's KPI values (a list of KpiValue), kept when the KPI Engine's formulas calculate the week
+    /// (ResultJson then holds the formulas' values), so the parity check and the previews still compare with the built-in code.
+    /// Null when the built-in code calculated the week: ResultJson holds its values.
+    /// </summary>
+    public string? CodedKpisJson { get; set; }
     public string CreatedBy { get; set; } = "";
     public DateTime CreatedAt { get; set; }
     public string UpdatedBy { get; set; } = "";

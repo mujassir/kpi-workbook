@@ -10,7 +10,7 @@ import { HospitalStore } from '../core/hospital';
 import { apiResource } from '../core/resource';
 import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
-import { EngineGuide, EngineGuideButton, ExprInput, FormulaPreview } from './kpi-formulas.parts';
+import { EngineGuide, EngineGuideButton, EngineSource, ExprInput, FormulaPreview } from './kpi-formulas.parts';
 import {
   BETTERS, CalculationSource, DatasetDetail, EngineConfig, DatasetEdit, DatasetListItem, DefinitionEdit, FORMULA_LABELS, FormulaCatalog, FormulaDetail, FormulaEdit, FormulaListItem, FormulaProblem,
   MODES, OPS, OP_LABELS, ParameterDto, byCode, PreviewRequest, PreviewResult, SOURCES, StepEdit, UNITS, diffFields, emptyStep,
@@ -93,7 +93,7 @@ function parityChip(p: { weeks: number; matches: number } | null | undefined): {
   selector: 'v-kpi-formulas',
   imports: [RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton],
   template: `
-    <v-page title="KPIs" purpose="How each KPI is calculated, held as editable formulas. The dashboards keep using the built-in calculation; the parity check compares the two on every stored week.">
+    <v-page title="KPIs" [purpose]="'How each KPI is calculated, held as editable formulas. ' + (source.live() ? 'The dashboards use these formulas (Engine settings); ' : 'The dashboards use the built-in code (Engine settings); ') + 'the parity check compares the formulas with the built-in code on every stored week.'">
       <ng-container actions>
         <v-engine-guide-btn [(open)]="about" />
         <button class="btn primary" type="button" (click)="parity()" [disabled]="busy()">{{ busy() ? 'Checking every week…' : 'Run parity check' }}</button>
@@ -106,7 +106,7 @@ function parityChip(p: { weeks: number; matches: number } | null | undefined): {
           <section class="card">
             <h2>{{ g.label }}</h2>
             <table class="tg klist">
-              <colgroup><col /><col style="width: 26%" /><col style="width: 110px" /><col style="width: 150px" /><col style="width: 130px" /></colgroup>
+              <colgroup><col /><col style="width: 26%" /><col style="width: 110px" /><col style="width: 150px" /><col style="width: 170px" /></colgroup>
               <thead><tr><th>KPI</th><th>Calculation</th><th>Version</th><th>Parity</th><th>Calculated by</th></tr></thead>
               <tbody>
                 @for (k of g.items; track k.definition.code) {
@@ -117,7 +117,7 @@ function parityChip(p: { weeks: number; matches: number } | null | undefined): {
                       @if (k.datasetKey) { <span class="faint"> · </span><code>{{ k.datasetKey }}</code> } @else if (k.mode !== 'rows') { <span class="faint"> · {{ k.mode }}</span> }</td>
                     <td>v{{ k.publishedVersion ?? '—' }}@if (k.hasDraft) { <span class="chip info">draft</span> }</td>
                     <td>@let c = chip(k); <span class="chip" [class]="c.kind" [title]="k.parity ? 'Checked ' + (k.parity.checkedAt | date:'d MMM y, HH:mm') : ''">{{ c.text }}</span></td>
-                    <td class="faint">{{ k.definition.engine === 'code' ? 'Built-in code' : 'Stored formula' }}</td>
+                    <td class="faint">{{ k.definition.engine === 'code' ? 'Built-in code' : 'KPI Engine formula' }}</td>
                   </tr>
                 }
               </tbody>
@@ -130,6 +130,8 @@ function parityChip(p: { weeks: number; matches: number } | null | undefined): {
 })
 export class KpiFormulasPage {
   private api = inject(Api);
+  source = inject(EngineSource);
+  constructor() { this.source.load(true); }
   private router = inject(Router);
   about = false;
   res = apiResource<FormulaListItem[]>(() => 'kpi/formulas');
@@ -143,7 +145,7 @@ export class KpiFormulasPage {
     if (!l.length) return null;
     const bad = l.filter(k => k.parity!.matches !== k.parity!.weeks).length;
     // Only a mismatch is worth a notice; each row's chip already shows a match.
-    return bad ? { bad, text: `${bad} of ${l.length} KPIs differ from the dashboards on at least one week.` } : null;
+    return bad ? { bad, text: `${bad} of ${l.length} KPIs differ from the built-in code on at least one week.` } : null;
   });
   chip = (k: FormulaListItem) => parityChip(k.parity);
   open(code: string): void { void this.router.navigate(['/kpi-engine/kpis', code]); }
@@ -161,6 +163,10 @@ export class KpiFormulasPage {
 /** Unsaved edits, the leave prompt, the preview's hospital and week, and the debounced preview call. */
 abstract class EditorBase {
   protected api = inject(Api);
+  source = inject(EngineSource);
+  private readonly sourceRead = (this.source.load(true), true);
+  /** What publishing does to the dashboards, for the prompts. */
+  protected get dashboards(): string { return this.source.live() ? "The dashboards use the KPI Engine formulas, so every week is recalculated and their figures may change." : "The dashboards use the built-in code, so their figures do not change."; }
   protected ask = inject(Confirm);
   protected hospitals = inject(HospitalStore);
   busy = signal(false);
@@ -442,10 +448,10 @@ function paramValue(p: ParameterDto, text: string): unknown {
                         <span class="tg-state">{{ df.rolling ? 'On' : 'Off' }}</span>
                         <input type="checkbox" role="switch" class="switch" [ngModel]="df.rolling" (ngModelChange)="patchDef({ rolling: $event })" [attr.aria-checked]="df.rolling" />
                       </label>
-                      <p class="tg-note faint">The dashboards still use the built-in setting for this. It takes effect when this KPI switches to its stored formula.</p>
+                      <p class="tg-note faint">The dashboards use the built-in setting for this, whichever calculation gives the value.</p>
                     </div>
                   </div>
-                  <p class="faint" style="font-size:12.5px">Calculated by: {{ d.definition.engine === 'code' ? 'the built-in code (the dashboards)' : 'this stored formula' }}.
+                  <p class="faint" style="font-size:12.5px">The dashboards calculate it with {{ d.definition.engine === 'code' ? 'the built-in code' : 'this published formula' }} (<a routerLink="/kpi-engine/settings">Engine settings</a>).
                     Last changed by {{ d.definition.updatedBy }}, {{ d.definition.updatedAt | date:'d MMM y, HH:mm' }}.</p>
                   @if (defDirty()) { <button class="btn primary" type="button" (click)="saveDef()" [disabled]="busy()">Save the definition</button> }
                 }
@@ -706,8 +712,8 @@ export class KpiFormulaEditorPage extends EditorBase {
     if (this.dirty() && !await this.saveDraft()) return;
     const d = this.detail()!;
     if (!await this.ask.ask({ title: `Publish ${d.definition.code} v${d.draft?.version}?`, ok: 'Publish',
-      message: 'The draft becomes the current version of this formula and the earlier version moves to History. The dashboards keep using the built-in calculation, so their figures do not change.' })) return;
-    this.reload(await this.run(() => firstValueFrom(this.api.post<FormulaDetail>(`kpi/formulas/${this.code()}/publish`, {})), 'Published. Run the parity check on the KPI list to compare it on every week.'));
+      message: `The draft becomes the current version of this formula and the earlier version moves to History. ${this.dashboards}` })) return;
+    this.reload(await this.run(() => firstValueFrom(this.api.post<FormulaDetail>(`kpi/formulas/${this.code()}/publish`, {})), this.source.live() ? 'Published. The dashboards were recalculated with it.' : 'Published. Run the parity check on the KPI list to compare it on every week.'));
   }
 
   async discard(): Promise<void> {
@@ -732,7 +738,7 @@ export class KpiFormulaEditorPage extends EditorBase {
     const body: Record<string, unknown> = {};
     for (const [k, t] of Object.entries(this.paramDraft())) { const p = all.find(x => x.key === k); if (p) body[k] = paramValue(p, t); }
     const names = Object.keys(body).map(k => '@' + k).join(', ');
-    if (!await this.ask.ask({ title: 'Save the parameters?', ok: 'Save', message: `${names} change for every formula that uses them. The dashboards keep using the built-in calculation.` })) return;
+    if (!await this.ask.ask({ title: 'Save the parameters?', ok: 'Save', message: `${names} change for every formula that uses them. ${this.dashboards}` })) return;
     const r = await this.run(() => firstValueFrom(this.api.put<ParameterDto[]>('kpi/parameters', body)), 'Parameters saved.');
     if (r) { this.paramsRes.set(r); this.paramDraft.set({}); }
   }
@@ -1014,7 +1020,7 @@ export class KpiDatasetEditorPage extends EditorBase {
     const d = this.detail()!;
     const used = d.usedBy.length ? `The formulas of ${d.usedBy.join(', ')}` : 'No KPI reads this dataset directly, but datasets built on it';
     if (!await this.ask.ask({ title: `Publish ${d.key} v${d.draft?.version}?`, ok: 'Publish',
-      message: `${used} will count the new rows. The dashboards keep using the built-in calculation, so their figures do not change. Run the parity check afterwards.` })) return;
+      message: `${used} will count the new rows. ${this.dashboards} Run the parity check afterwards.` })) return;
     const r = await this.run(() => firstValueFrom(this.api.post<DatasetDetail>(`kpi/datasets/${this.key()}/publish`, {})), 'Published.');
     if (r) this.load(r);
   }
@@ -1038,7 +1044,7 @@ export class KpiDatasetEditorPage extends EditorBase {
   selector: 'v-kpi-parameters',
   imports: [FormsModule, RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton],
   template: `
-    <v-page title="Parameters" purpose="The thresholds and lists the formulas use. A change applies to every formula that uses the parameter; the dashboards keep the built-in values.">
+    <v-page title="Parameters" [purpose]="'The thresholds and lists the formulas use. A change applies to every formula that uses the parameter' + (source.live() ? ', and so to the dashboards.' : '; the dashboards use the built-in code.')">
       <ng-container actions><v-engine-guide-btn [(open)]="about" />
         <button class="btn primary" type="button" (click)="save()" [disabled]="busy() || !dirty()">{{ busy() ? 'Saving…' : 'Save' }}</button></ng-container>
       <v-engine-guide page="parameters" [(open)]="about" />
@@ -1071,6 +1077,7 @@ export class KpiDatasetEditorPage extends EditorBase {
 export class KpiParametersPage {
   sorted = (l: string[]) => [...l].sort(byCode);
   private api = inject(Api);
+  source = inject(EngineSource);
   private ask = inject(Confirm);
   about = false;
   paramText = paramText;
@@ -1084,6 +1091,7 @@ export class KpiParametersPage {
   notice = signal<string | null>(null);
 
   constructor() {
+    this.source.load(true);
     effect(() => { const r = this.res.value(); if (r) untracked(() => this.load(r)); });
     const unload = (e: BeforeUnloadEvent) => { if (this.dirty()) e.preventDefault(); };
     window.addEventListener('beforeunload', unload);
@@ -1107,7 +1115,7 @@ export class KpiParametersPage {
     const body: Record<string, unknown> = {};
     for (const p of this.rows()) if (this.text()[p.key] !== saved[p.key]) body[p.key] = paramValue(p, this.text()[p.key]);
     this.busy.set(true); this.error.set(null); this.notice.set(null);
-    try { this.load(await firstValueFrom(this.api.put<ParameterDto[]>('kpi/parameters', body))); this.notice.set('Saved. The dashboards are unchanged; run the parity check to compare.'); }
+    try { this.load(await firstValueFrom(this.api.put<ParameterDto[]>('kpi/parameters', body))); this.notice.set(this.source.live() ? 'Saved. The dashboards were recalculated with the new values.' : 'Saved. The dashboards are unchanged; run the parity check to compare.'); }
     catch (e) { this.error.set(toApiError(e).message); }
     finally { this.busy.set(false); }
   }
@@ -1116,16 +1124,16 @@ export class KpiParametersPage {
 // ── Engine settings ─────────────────────────────────────────────────────────────
 
 const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = {
-  code: { title: 'Built-in code', text: 'The KPIs are calculated by the calculation written into the app. This is what the dashboards use today.' },
+  code: { title: 'Built-in code', text: 'The KPIs are calculated by the calculation written into the app.' },
   engine: { title: 'KPI Engine formulas', text: 'The KPIs are calculated by the published formulas, datasets and parameters held in the KPI Engine.' },
 };
 
-/** The KPI Engine's settings: which calculation the app is set to use. Stored only; the dashboards keep the built-in code. */
+/** The KPI Engine's settings: which calculation the dashboards use for the KPI values. Switching recalculates every stored week. */
 @Component({
   selector: 'v-kpi-engine-config',
   imports: [RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton],
   template: `
-    <v-page title="Engine settings" purpose="Which calculation the app is set to use for the KPIs.">
+    <v-page title="Engine settings" purpose="Which calculation the dashboards use for the KPI values.">
       <ng-container actions><v-engine-guide-btn [(open)]="about" />
         <button class="btn primary" type="button" (click)="parity()" [disabled]="busy() || checking()">{{ checking() ? 'Checking every week…' : 'Run parity check' }}</button></ng-container>
       <v-engine-guide page="config" [(open)]="about" />
@@ -1135,7 +1143,7 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
         @if (cfg(); as c) {
           <section class="card">
             <h2>Calculation source</h2>
-            <p class="help">Choose where the KPI figures should come from.</p>
+            <p class="help">Choose where the KPI figures on every page come from. Switching recalculates every stored week.</p>
             <div class="srcs" role="radiogroup" aria-label="Calculation source">
               @for (k of sources; track k) {
                 <button type="button" class="src" role="radio" [class.on]="c.calculationSource === k" [attr.aria-checked]="c.calculationSource === k"
@@ -1163,10 +1171,15 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
             </p>
           </section>
           <section class="card flagnote" role="note">
-            <h2>What this changes today</h2>
-            <p>Nothing on the dashboards. This is a stored setting only: the dashboards, the group overview, trends and the Excel export
-              keep using the built-in code, whichever is selected. A later release will read this setting to switch the KPIs to their
-              formulas, once their parity holds.</p>
+            <h2>What it changes</h2>
+            <ul>
+              <li>The KPI values on the dashboards, the group overview, trends and the Excel export, with their targets, status and 4-week rolling values.</li>
+              <li>With <b>KPI Engine formulas</b>, publishing a formula or dataset, or saving parameters, recalculates every week.</li>
+              <li>The tables by clinic, doctor and room, and the data checks, always come from the built-in code.</li>
+              <li>Weeks imported from a workbook keep their imported values.</li>
+              <li>A formula that fails on a week gives way to the built-in value for that week, and the week's data checks say so.</li>
+              <li>The parity check and the previews always compare the formulas with the built-in code.</li>
+            </ul>
           </section>
         }
       </v-state>
@@ -1189,12 +1202,13 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
     .faint { color: var(--text-3); }
     .card + .card { margin-top: 14px; }
     .flagnote { background: var(--surface-2); }
-    .flagnote p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
+    .flagnote ul { margin: 6px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: var(--text-2); display: grid; gap: 2px; }
     @media (max-width: 900px) { .srcs { grid-template-columns: 1fr; } }`,
 })
 export class KpiEngineConfigPage {
   private api = inject(Api);
   private ask = inject(Confirm);
+  private source = inject(EngineSource);
   readonly SOURCE_TEXT = SOURCE_TEXT;
   readonly sources: CalculationSource[] = ['code', 'engine'];
   about = false;
@@ -1211,9 +1225,10 @@ export class KpiEngineConfigPage {
       const list = await firstValueFrom(this.api.post<FormulaListItem[]>('kpi/formulas/parity', {}));
       const c = await firstValueFrom(this.api.get<EngineConfig>('kpi/engine-config'));
       this.saved.set(c);
+      this.source.set(c);
       const bad = list.filter(k => k.parity && k.parity.matches !== k.parity.weeks).length;
-      this.notice.set(bad ? `Parity checked: ${bad} of ${c.kpis} KPIs differ from the dashboards on at least one week.`
-        : `Parity checked: all ${c.matching} KPIs match the dashboards on every stored week.`);
+      this.notice.set(bad ? `Parity checked: ${bad} of ${c.kpis} KPIs differ from the built-in code on at least one week.`
+        : `Parity checked: all ${c.matching} KPIs match the built-in code on every stored week.`);
     } catch (e) { this.error.set(toApiError(e).message); }
     finally { this.checking.set(false); }
   }
@@ -1226,13 +1241,14 @@ export class KpiEngineConfigPage {
     const notAll = k === 'engine' && c.matching < c.kpis;
     if (!await this.ask.ask({
       title: `Switch to ${SOURCE_TEXT[k].title}?`, ok: `Switch to ${SOURCE_TEXT[k].title}`, danger: notAll,
-      message: (notAll ? `Only ${c.matching} of ${c.kpis} KPIs have matched the built-in figures on every stored week. ` : '')
-        + 'This only stores the choice: the dashboards keep using the built-in code for now.',
+      message: (notAll ? `Only ${c.matching} of ${c.kpis} KPIs have matched the built-in code on every stored week, so some figures will change. ` : '')
+        + `Every stored week is recalculated, and the dashboards, group overview, trends and Excel export show the KPIs from ${k === 'engine' ? 'the KPI Engine formulas' : 'the built-in code'}. This can take a few seconds.`,
     })) return;
     this.busy.set(true); this.error.set(null); this.notice.set(null);
     try {
       this.saved.set(await firstValueFrom(this.api.put<EngineConfig>('kpi/engine-config', { calculationSource: k })));
-      this.notice.set(`Saved: ${SOURCE_TEXT[k].title}. The dashboards are unchanged.`);
+      this.source.set(this.saved()!);
+      this.notice.set(`Saved: ${SOURCE_TEXT[k].title}. Every stored week was recalculated.`);
     } catch (e) { this.error.set(toApiError(e).message); }
     finally { this.busy.set(false); }
   }

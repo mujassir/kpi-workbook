@@ -28,6 +28,7 @@ public static class SchemaUpgrade
         await AddColumn(db, "KpiWeeks", "HospitalId", "TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'", ct);
         await AddColumn(db, "KpiWeeks", "EntriesJson", "TEXT NULL", ct);
         await AddColumn(db, "KpiWeeks", "CalcVersion", "INTEGER NOT NULL DEFAULT 0", ct);
+        await AddColumn(db, "KpiWeeks", "CodedKpisJson", "TEXT NULL", ct);
         await AddColumn(db, "KpiApprovalRows", "ReasonCategory", "TEXT NULL", ct);
         // Spec v1.1: the SSI report (4th file), weeks imported from a compiled workbook, the cancellation date note,
         // editable categories and the cancellation reason mapping.

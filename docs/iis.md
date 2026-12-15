@@ -43,6 +43,20 @@ The update that brought user access (group or one hospital; roles admin, editor,
   user keep uploading, make them an admin, or a hospital editor, in Settings › Users;
 - signs everyone out once.
 
+The update that brought the **KPI Engine** (KPI Engine menu, group admins only):
+
+- adds its tables: `KpiDefinitions`, `KpiFormulas`, `KpiDatasets`, `KpiDatasetSteps`, `KpiParameters`, `KpiFields`,
+  `KpiParityResults` and `KpiEngineSettings`, and the column `KpiWeeks.CodedKpisJson`. Nothing existing is changed or removed;
+- loads the KPI Engine's starting data, built into the app: 29 KPI definitions with their formulas (version 1, published),
+  15 datasets, 17 parameters and the field list. A later update refreshes only the rows nobody has edited, so an admin's
+  changes are kept;
+- leaves **Engine settings → Calculation source** on **Built-in code**: the dashboards show exactly the figures they showed
+  before. To move them to the KPI Engine formulas, run the parity check first (every KPI should match), then switch;
+  every stored week is recalculated then, which takes a few seconds.
+
+Checked on a copy of a database from the previous release (8b5d6bd, 12 weeks): it starts, adds the tables and the data
+above, keeps every week's stored result and every row and setting as it was, and a second start changes nothing.
+
 To go back to the previous version, stop the site, put the old files and the backed-up `kpi.db` back, and start it.
 The new version's database is not meant for the old version.
 

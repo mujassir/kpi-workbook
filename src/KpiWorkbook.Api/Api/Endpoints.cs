@@ -4,6 +4,7 @@ using KpiWorkbook.Api.Auth;
 using KpiWorkbook.Api.Kpi;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.EntityFrameworkCore;
 
 namespace KpiWorkbook.Api.Api;
 
@@ -19,7 +20,8 @@ public static class Endpoints
     public sealed record SettingsClear(bool Clinics, bool Targets, bool RejectionRules, bool Surgeons, bool CancellationRules = false);
     public sealed record HospitalUpdate(string? Name, double? CapacityHours);
     /// <summary>The signed-in user. Hospital: their hospital's slug; null = the group.</summary>
-    public sealed record Me(string UserName, string DisplayName, string Role, string? Hospital);
+    /// <param name="SignedInBy">Set while a group admin is signed in as this user ("sign in as"): the admin's display name.</param>
+    public sealed record Me(string UserName, string DisplayName, string Role, string? Hospital, string? SignedInBy = null);
 
     public const long MaxUpload = 100_000_000;
 
@@ -45,18 +47,28 @@ public static class Endpoints
         {
             var u = await users.SignInAsync(body.UserName, body.Password, ct);
             var hospital = await users.HospitalSlugAsync(u, ct);
-            var claims = new List<Claim>
-            {
-                new(ClaimTypes.NameIdentifier, u.Id.ToString()),
-                new(ClaimTypes.Name, u.UserName), new("display", u.DisplayName), new(ClaimTypes.Role, u.Role),
-                new("stamp", UserService.Stamp(u)),
-                new("issued", DateTime.UtcNow.ToString("O")),
-            };
-            if (hospital is not null) claims.Add(new Claim(Roles.HospitalClaim, hospital));
-            await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
-                new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)));
+            await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, PrincipalOf(u, hospital, DateTime.UtcNow));
             return new Me(u.UserName, u.DisplayName, u.Role, hospital);
         });
+
+        // Sign in as: a group admin sees the app as another user does (their role, hospital and rights), to look only: the
+        // session changes nothing (Program.cs). There is no way back to the admin's own session: it is replaced, and the admin
+        // signs in again. The session keeps who began it (claims "actor…"), checked on every request; it ends on sign out, 30
+        // minutes after it began, or when the admin's account changes. Not as another group admin, nor from inside another one.
+        auth.MapPost("/sign-in-as/{id:guid}", async (Guid id, HttpContext http, KpiWorkbook.Api.Data.KpiDbContext db, UserService users,
+            ILoggerFactory log, CancellationToken ct) =>
+        {
+            if (http.User.HasClaim(c => c.Type == ActorClaim)) throw AppError.Forbidden("Sign out first, then sign in as yourself.");
+            var me = MeId(http.User);
+            if (id == me) throw AppError.Invalid("You are already signed in as yourself.");
+            var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == me, ct) ?? throw AppError.Forbidden("Sign in again.");
+            var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, ct) ?? throw AppError.NotFound("The user");
+            if (target.Role == Roles.Admin && target.HospitalId is null) throw AppError.Forbidden("You cannot sign in as another group admin.");
+            var hospital = await users.HospitalSlugAsync(target, ct);
+            await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, PrincipalOf(target, hospital, IssuedOf(http.User), actor));
+            log.CreateLogger("Auth").LogWarning("{Admin} signed in as {User}", actor.UserName, target.UserName);
+            return new Me(target.UserName, target.DisplayName, target.Role, hospital, ActorName(actor));
+        }).RequireAuthorization(Roles.GroupAdmin);
         auth.MapPost("/logout", async (HttpContext http) =>
         {
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -89,12 +101,10 @@ public static class Endpoints
             return s.SaveHospitalAsync(slug, a.IsGroupAdmin ? body.Name : null, body.CapacityHours, ct);
         }).RequireAuthorization();
 
-        // Every week of a hospital, with its patient rows and uploaded files: whoever may delete its weeks (an admin of it).
-        api.MapDelete("/hospitals/{slug}/weeks", async (string slug, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
-        {
-            Access.Of(user).CheckDeleteWeek(slug);
-            return Results.Json(new { deleted = await s.DeleteHospitalWeeksAsync(slug, ct) });
-        }).RequireAuthorization();
+        // Every week of a hospital, with its patient rows and uploaded files: the group admin only (a hospital admin deletes
+        // weeks one at a time).
+        api.MapDelete("/hospitals/{slug}/weeks", async (string slug, KpiService s, CancellationToken ct) =>
+            Results.Json(new { deleted = await s.DeleteHospitalWeeksAsync(slug, ct) })).RequireAuthorization(Roles.GroupAdmin);
 
         // ── Weeks ──
         var kpi = api.MapGroup("/kpi").RequireAuthorization();
@@ -295,7 +305,48 @@ public static class Endpoints
     private static Guid MeId(ClaimsPrincipal u) => Guid.TryParse(u.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
 
     private static Me MeOf(ClaimsPrincipal u) =>
-        new(u.Identity!.Name!, u.FindFirstValue("display") ?? "", u.FindFirstValue(ClaimTypes.Role) ?? "", Access.Of(u).Hospital);
+        new(u.Identity!.Name!, u.FindFirstValue("display") ?? "", u.FindFirstValue(ClaimTypes.Role) ?? "", Access.Of(u).Hospital, u.FindFirstValue(ActorNameClaim));
+
+    /// <summary>The group admin behind a "sign in as" session: their id, name and account stamp.</summary>
+    public const string ActorClaim = "actor", ActorNameClaim = "actorName", ActorStampClaim = "actorStamp", ActorSinceClaim = "actorSince";
+
+    /// <summary>How long a "sign in as" session lasts, from when it began.</summary>
+    public static readonly TimeSpan SignInAsLimit = TimeSpan.FromMinutes(30);
+
+    /// <summary>The "sign in as" session began less than <see cref="SignInAsLimit"/> ago.</summary>
+    public static bool ActorWithinLimit(ClaimsPrincipal session, DateTime utcNow) =>
+        DateTime.TryParse(session.FindFirstValue(ActorSinceClaim), null, DateTimeStyles.RoundtripKind, out var since)
+        && utcNow - since >= TimeSpan.Zero && utcNow - since <= SignInAsLimit;
+
+    /// <summary>A session for the user. issued: when its sign-in began (it ends 8 hours later); actor: the group admin signing in as them.</summary>
+    private static ClaimsPrincipal PrincipalOf(KpiWorkbook.Api.Data.AppUser u, string? hospital, DateTime issued, KpiWorkbook.Api.Data.AppUser? actor = null)
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, u.Id.ToString()),
+            new(ClaimTypes.Name, u.UserName), new("display", u.DisplayName), new(ClaimTypes.Role, u.Role),
+            new("stamp", UserService.Stamp(u)),
+            new("issued", issued.ToString("O")),
+        };
+        if (hospital is not null) claims.Add(new Claim(Roles.HospitalClaim, hospital));
+        if (actor is not null)
+        {
+            claims.Add(new Claim(ActorClaim, actor.Id.ToString()));
+            claims.Add(new Claim(ActorNameClaim, ActorName(actor)));
+            claims.Add(new Claim(ActorStampClaim, UserService.Stamp(actor)));
+            claims.Add(new Claim(ActorSinceClaim, DateTime.UtcNow.ToString("O")));
+        }
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
+    }
+
+    private static string ActorName(KpiWorkbook.Api.Data.AppUser a) => string.IsNullOrWhiteSpace(a.DisplayName) ? a.UserName : a.DisplayName;
+
+    private static DateTime IssuedOf(ClaimsPrincipal u) =>
+        DateTime.TryParse(u.FindFirstValue("issued"), null, DateTimeStyles.RoundtripKind, out var t) ? t : DateTime.UtcNow;
+
+    /// <summary>The admin behind a "sign in as" session is still a group admin, with the account they had when it began.</summary>
+    public static bool ActorStillValid(KpiWorkbook.Api.Data.AppUser? actor, ClaimsPrincipal session) =>
+        actor is not null && actor.Role == Roles.Admin && actor.HospitalId is null && UserService.Stamp(actor) == session.FindFirstValue(ActorStampClaim);
 
     private static DateTime? ParseDate(string? s) =>
         string.IsNullOrWhiteSpace(s) ? null

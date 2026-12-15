@@ -1,4 +1,7 @@
 import { Component, ElementRef, OnDestroy, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { Auth } from '../core/auth';
+import { EngineSource } from '../core/engine-source';
 import { formatDec } from '../core/decimal';
 import { KpiCompare, KpiValue } from '../core/models';
 import { Icon } from './icon';
@@ -96,14 +99,20 @@ export interface KpiFormula {
 
 @Component({
   selector: 'v-kpi-info',
-  imports: [Icon],
+  imports: [Icon, RouterLink],
   host: { '(document:click)': 'outside($event)', '(document:keydown.escape)': 'close()', '(window:scroll)': 'close()', '(window:resize)': 'close()' },
   template: `
     <button #btn type="button" class="info-btn" [class.on]="open()" (click)="toggle(btn, $event)"
             [attr.aria-label]="'How ' + kpi().name + ' is calculated'" [attr.aria-expanded]="open()"><v-icon name="info" [size]="14" /></button>
     @if (open()) {
       <div #pop class="pop" role="dialog" [attr.aria-label]="kpi().name + ' formula'" [style.top.px]="pos().top" [style.left.px]="pos().left" (click)="$event.stopPropagation()">
-        <div class="h"><span class="code">{{ kpi().code }}</span> {{ kpi().name }}</div>
+        <div class="h"><span class="h-t"><span class="code">{{ kpi().code }}</span> {{ kpi().name }}</span>
+          @if (canEdit()) {
+            <a class="edit" [routerLink]="['/kpi-engine/kpis', kpi().code]" (click)="close()" [attr.aria-label]="'Edit ' + kpi().code + ' in the KPI Engine'" title="Edit in the KPI Engine">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            </a>
+          }
+        </div>
         <div class="lbl">Formula</div>
         <div class="f">{{ kpi().method }}</div>
         @if (thisWeek(); as w) { <div class="lbl">This week</div><div class="w">{{ w }}</div> }
@@ -124,7 +133,11 @@ export interface KpiFormula {
            background: var(--surface-raised); border: 1px solid var(--border-strong);
            border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 14px 16px;
            font-size: 13px; font-weight: 400; color: var(--text-2); text-align: left; white-space: normal; line-height: 1.45; text-transform: none; letter-spacing: 0; }
-    .h { font-weight: 700; color: var(--text); font-size: 14px; margin-bottom: 8px; }
+    .h { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; font-weight: 700; color: var(--text); font-size: 14px; margin-bottom: 8px; }
+    .edit { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px 0 0; border-radius: 8px; border: 1px solid var(--border);
+            color: var(--text-2); background: var(--surface); }
+    .edit:hover { color: var(--accent-strong); border-color: var(--accent); background: var(--accent-soft); }
+    .edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .code { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-strong); margin-right: 4px; }
     .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-strong); margin-top: 6px; }
     .f, .w { margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-softer); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
@@ -135,6 +148,10 @@ export interface KpiFormula {
 })
 export class KpiInfo implements OnDestroy {
   private host = inject(ElementRef<HTMLElement>);
+  private auth = inject(Auth);
+  private source = inject(EngineSource);
+  /** A link to the KPI's editor in the KPI Engine: for group admins, when the dashboards use the KPI Engine formulas. */
+  canEdit = computed(() => this.auth.isGroupAdmin() && this.source.live());
   kpi = input.required<KpiFormula>();
   open = signal(false);
   private popRef = viewChild<ElementRef<HTMLElement>>('pop');
@@ -142,7 +159,10 @@ export class KpiInfo implements OnDestroy {
    * The popup lives on the page body while open: a card's blur effect would otherwise make "fixed" relative to the
    * card and a table's scroll box would clip it. It is put back before Angular removes it.
    */
-  constructor() { effect(() => { const el = this.popRef()?.nativeElement; if (el && el.parentNode !== document.body) document.body.appendChild(el); }); }
+  constructor() {
+    effect(() => { const el = this.popRef()?.nativeElement; if (el && el.parentNode !== document.body) document.body.appendChild(el); });
+    this.source.load(); // once for the app; a group admin only
+  }
   close(): void {
     const el = this.popRef()?.nativeElement;
     if (el && el.parentNode === document.body) this.host.nativeElement.appendChild(el);
