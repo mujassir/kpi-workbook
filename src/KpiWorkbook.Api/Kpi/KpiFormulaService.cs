@@ -314,6 +314,7 @@ public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
         await db.KpiParityResults.Where(p => p.Code == d.Code).ExecuteDeleteAsync(ct);
         await db.KpiTargets.Where(t => t.Code == d.Code).ExecuteDeleteAsync(ct);
         await KpiDashboards.RemoveAsync(db, d.Code, ct);
+        await KpiTrendsLayout.RemoveAsync(db, d.Code, ct);
         db.KpiDefinitions.Remove(d);
         Log("kpi", d.Code, $"Deleted the KPI: {d.Name}", user);
         await db.SaveChangesAsync(ct);

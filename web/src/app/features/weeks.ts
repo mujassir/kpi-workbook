@@ -24,11 +24,9 @@ import { Col, UI } from '../shared/ui';
       <ng-container actions>@if (auth.canAddWeek()) {
         <a class="btn" routerLink="/weeks/import" [queryParams]="{ hospital: hospitals.slug() }">Import past weeks</a>
         <a class="btn primary" routerLink="/weeks/new" [queryParams]="{ hospital: hospitals.slug() }">Add week</a> }</ng-container>
-      <section class="card">
-        <v-state [loading]="store.weeks.isLoading() && !store.weeks.value()" [error]="store.weeks.error()">
-          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" caption="Week history" [empty]="'No week yet for ' + (hospitals.current()?.name ?? 'this hospital') + '.' + (auth.canAddWeek() ? ' Add the first one with Add week.' : '')" />
-        </v-state>
-      </section>
+      <v-state [loading]="store.weeks.isLoading() && !store.weeks.value()" [error]="store.weeks.error()">
+          <v-table [rows]="store.weeks.value() ?? []" [columns]="cols" [fit]="true" caption="Week history" [empty]="'No week yet for ' + (hospitals.current()?.name ?? 'this hospital') + '.' + (auth.canAddWeek() ? ' Add the first one with Add week.' : '')" />
+      </v-state>
     </v-page>
   `,
 })
@@ -39,16 +37,16 @@ export class WeeksPage {
   /** Always show the current list when the page opens. */
   constructor() { this.store.refresh(); }
   cols: Col<KpiWeekSummary>[] = [
-    { key: 'title', label: 'Title', link: r => `/weeks/${r.id}`, sub: r => weekLabel(r), minWidth: '18rem' },
+    { key: 'title', label: 'Title', link: r => `/weeks/${r.id}`, sub: r => weekLabel(r), minWidth: '10rem' },
     { key: 'status', label: 'Status', type: 'chip', value: r => r.status || '—', chip: r => chipKind(r.status) },
     { key: 'c1', label: 'Surgical volume', type: 'text', value: r => kpiText(r.kpis['C1'], 'count') },
     { key: 'a5', label: 'OPD → OR', type: 'text', value: r => kpiText(r.kpis['A5'], '%') },
     { key: 'a8', label: 'ER → surgery', type: 'text', value: r => kpiText(r.kpis['A8'], '%') },
     { key: 'a2', label: 'Insurance rejection', type: 'text', value: r => kpiText(r.kpis['A2'], '%') },
     { key: 'a6', label: 'Same-day cancellation', type: 'text', value: r => kpiText(r.kpis['A6'], '%') },
-    { key: 'rows', label: 'Rows (adm. · approvals · canc. · SSI)', value: r => r.imported ? `imported from ${r.importedFrom ?? 'a workbook'}` : `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows} · ${r.ssiRows}` },
-    { key: 'createdBy', label: 'Added by', value: r => r.createdBy },
-    { key: 'updatedBy', label: 'Last change', value: r => `${dmy(r.updatedAt)} · ${r.updatedBy}` },
+    { key: 'rows', label: 'Rows: adm. · appr. · canc. · SSI', value: r => r.imported ? `imported from ${r.importedFrom ?? 'a workbook'}` : `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows} · ${r.ssiRows}` },
+    { key: 'updatedAt', label: 'Last change', value: r => dmy(r.updatedAt),
+      sub: r => r.createdBy === r.updatedBy ? `by ${r.updatedBy}` : `by ${r.updatedBy} · added by ${r.createdBy}` },
   ];
 }
 

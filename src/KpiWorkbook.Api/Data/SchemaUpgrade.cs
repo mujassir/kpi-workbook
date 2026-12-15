@@ -111,6 +111,10 @@ public static class SchemaUpgrade
             CREATE INDEX IF NOT EXISTS "IX_KpiEngineChanges_At" ON "KpiEngineChanges" ("At");
             CREATE TABLE IF NOT EXISTS "KpiDashboardLayouts" (
                 "Section" TEXT NOT NULL CONSTRAINT "PK_KpiDashboardLayouts" PRIMARY KEY, "CodesJson" TEXT NOT NULL, "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS "KpiDashboardPages" (
+                "Key" TEXT NOT NULL CONSTRAINT "PK_KpiDashboardPages" PRIMARY KEY, "Label" TEXT NOT NULL, "Title" TEXT NOT NULL, "Purpose" TEXT NOT NULL,
+                "Icon" TEXT NOT NULL, "SortOrder" INTEGER NOT NULL, "Status" TEXT NOT NULL, "Seeded" INTEGER NOT NULL, "LayoutJson" TEXT NULL,
+                "CreatedBy" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS "KpiGroups" (
                 "Key" TEXT NOT NULL CONSTRAINT "PK_KpiGroups" PRIMARY KEY, "Name" TEXT NOT NULL, "SortOrder" INTEGER NOT NULL,
                 "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);

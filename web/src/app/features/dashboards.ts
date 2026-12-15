@@ -221,10 +221,8 @@ function readGroupShow(): GroupShow {
               </div>
             }
             @case ('checks') {
-              <section class="card">
-                <v-table [rows]="r.checks" [columns]="checkCols" caption="Data checks" [pageSize]="50" />
-                <p class="faint">To fix a check, open the <a [routerLink]="['/weeks', r.week.id]">week's details</a>: replace a file or enter what the files lack.</p>
-              </section>
+              <v-table [rows]="r.checks" [columns]="checkCols" caption="Data checks" [pageSize]="50" />
+              <p class="faint list-note">To fix a check, open the <a [routerLink]="['/weeks', r.week.id]">week's details</a>: replace a file or enter what the files lack.</p>
             }
           }
           @if (editing()) {
@@ -260,6 +258,7 @@ function readGroupShow(): GroupShow {
     .arrange-bar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 8px 10px; flex-wrap: wrap; align-items: center; padding: 10px 12px; margin-top: 16px;
       background: var(--surface-solid); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow-sm); font-size: 13px; }
     .arrange-bar .sp { flex: 1; }
+    .list-note { margin: 10px 2px 0; }
     .arrange-bar .bad { color: var(--bad); }
     .st { font-size: 12px; font-weight: 600; } .st.on { color: var(--good); } .st.off { color: var(--bad); } .st.none, .st.nodata { color: var(--text-3); }
   `,
@@ -278,12 +277,12 @@ export class Dashboard {
   purpose = computed(() => {
     const r = this.store.result.value();
     if (r && this.view() === 'rejections') {
-      // One line: the week, where the categories come from, and how many found one.
+      // One line: where the categories come from, and how many found one.
       const from = r.insurance.reasonsFromReport ? "the report's reasons sheet and reason mapping" : 'the reason mapping';
-      return `${r.week.title} · ${weekLabel(r.week)} · DisApproved approvals in report order · `
+      return 'DisApproved approvals in report order · '
         + `${this.categorised(r)} of ${r.insurance.rejections} categorised by ${from}, the rest Unclassified (red).`;
     }
-    return r ? `${r.week.title} · ${weekLabel(r.week)}. ${this.t().purpose}` : this.t().purpose;
+    return this.t().purpose;
   });
   private cmpMap = computed(() => new Map((this.store.comparison.value()?.kpis ?? []).map(x => [x.code, x])));
   c = (code: string): KpiCompare | null => this.cmpMap().get(code) ?? null;
@@ -391,86 +390,6 @@ export class Dashboard {
       { key: 'not', label: 'Not rescheduled', values: [(r.booking.rateNotRescheduled ?? 0) * 100] },
       { key: 'res', label: 'Rescheduled', values: [(r.booking.rateRescheduled ?? 0) * 100] },
     ];
-  }
-}
-
-/** Every week of the hospital, oldest first: the weekly value against the baseline and the target. */
-@Component({
-  selector: 'v-trends',
-  imports: [...CHARTS, ...UI],
-  template: `
-    <v-page [title]="(hospitals.current()?.name ?? '') + ' · Trends'" [wide]="true" purpose="Every week of the hospital, oldest first: the weekly value against the baseline and the target. Click a point to open that week.">
-      <div class="trend-bar">
-        <div class="seg" role="group" aria-label="KPI group">
-          @for (g of groups; track g) { <button type="button" [class.on]="group() === g" (click)="group.set(g)">{{ groupName(g) }}</button> }
-        </div>
-        <div class="seg" role="group" aria-label="Time range">
-          @for (r of ranges; track r.months) { <button type="button" [class.on]="months() === r.months" [attr.aria-pressed]="months() === r.months" (click)="months.set(r.months)">{{ r.label }}</button> }
-        </div>
-      </div>
-      <v-state [loading]="res.isLoading() && !res.value()" [error]="res.error()">
-        @if (res.value(); as t) {
-          @if (!t.weeks.length) { <p class="faint">No week yet.</p> }
-          @else if (!weeks(t).length) { <p class="faint">No week in this range.</p> }
-          @else {
-            <div class="grid two">
-              @for (k of shown(t); track k.code) {
-                <section class="card">
-                  <h2>{{ k.code }} · {{ k.name }}</h2>
-                  <p class="muted">Baseline {{ kt(k.baseline, k.unit) }} · target {{ kt(k.target, k.unit) }} · {{ better(k.better) }}</p>
-                  <v-line [rows]="rows(t, k)" [series]="series(k)" [format]="fmt(k)" [tickFormat]="fmt(k)" />
-                </section>
-              }
-            </div>
-          }
-        }
-      </v-state>
-    </v-page>
-  `,
-  styles: `
-    .trend-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 16px; }
-  `,
-})
-export class TrendsPage {
-  hospitals = inject(HospitalStore);
-  kt = kpiText; better = betterText;
-  private kpiGroups = inject(KpiGroups);
-  /** The KPI groups in their order (KPI Engine → KPI groups). */
-  get groups(): string[] { return this.kpiGroups.keys(); }
-  group = signal('A');
-  groupName = (g: string) => this.kpiGroups.name(g);
-  res = apiResource<Trends>(() => this.hospitals.slug() ? 'kpi/trends' : null, () => ({ hospital: this.hospitals.slug() }));
-  shown = (t: Trends) => t.kpis.filter(k => k.group === this.group());
-  /** Quick ranges, counted back from the hospital's latest week (not today), so older data still shows. 0 = every week. */
-  ranges = [{ months: 1, label: '1M' }, { months: 3, label: '3M' }, { months: 6, label: '6M' }, { months: 12, label: '1Y' }, { months: 0, label: 'All' }];
-  months = signal(0);
-  weeks(t: Trends): Trends['weeks'] {
-    const n = this.months();
-    if (!n || !t.weeks.length) return t.weeks;
-    const last = t.weeks.reduce((a, w) => w.weekStart > a ? w.weekStart : a, t.weeks[0].weekStart);
-    const d = new Date(last + 'T00:00:00Z');
-    d.setUTCMonth(d.getUTCMonth() - n);
-    const cutoff = d.toISOString().slice(0, 10);
-    return t.weeks.filter(w => w.weekStart > cutoff);
-  }
-  series(k: TrendSeries): ChartSeries[] {
-    const s: ChartSeries[] = [{ name: 'Week', color: 'var(--chart-1)' }];
-    if (k.baseline !== null) s.push({ name: 'Baseline', color: 'var(--text-3)' });
-    if (k.target !== null) s.push({ name: 'Target', color: 'var(--chart-4)' });
-    return s;
-  }
-  rows(t: Trends, k: TrendSeries): BarRow[] {
-    const m = k.unit === '%' ? 100 : 1;
-    return this.weeks(t).map(w => {
-      const v = w.values[k.code];
-      const values: (number | null)[] = [v === null || v === undefined ? null : v * m];
-      if (k.baseline !== null) values.push(k.baseline * m);
-      if (k.target !== null) values.push(k.target * m);
-      return { key: w.id, label: w.title.replace(/^Week\s+/i, ''), values, link: '/dashboards/overview', params: { week: w.id } };
-    });
-  }
-  fmt(k: TrendSeries): (v: number) => string {
-    return k.unit === '%' ? (v: number) => `${formatDec(String(v), 1)}%` : k.unit === 'days' ? (v: number) => formatDec(String(v), 2) : (v: number) => formatDec(String(v), 0);
   }
 }
 

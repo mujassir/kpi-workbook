@@ -190,6 +190,33 @@ public class KpiDashboardLayout
 }
 
 /// <summary>
+/// A custom dashboard, under "Custom dashboards" in the menu: its title and its layout (KPI sections and list widgets). Seeded once
+/// as copies of the app's own dashboard pages (which stay as they are); group admins add, edit, lay out, retire (out of the menu,
+/// kept) and delete them. One set for the group: every hospital sees them.
+/// </summary>
+public class KpiDashboardPage
+{
+    /// <summary>The page's address: /custom/{Key}.</summary>
+    public string Key { get; set; } = "";
+    /// <summary>Its name in the menu.</summary>
+    public string Label { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Purpose { get; set; } = "";
+    public string Icon { get; set; } = "dashboard";
+    public int SortOrder { get; set; }
+    /// <summary>active · retired (out of the menu; group admins still open it).</summary>
+    public string Status { get; set; } = "active";
+    /// <summary>A copy of one of the app's own pages, made by the seed: "Default widgets" brings back that page's layout.</summary>
+    public bool Seeded { get; set; }
+    /// <summary>The layout as JSON (DashboardLayoutJson).</summary>
+    public string? LayoutJson { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>
 /// A KPI group (A headline, B data quality, C intra-op, D supporting, and any a group admin adds): its name and its place in
 /// the order the dashboards, settings and KPI Engine list the groups in. The built-in groups can be renamed, not deleted.
 /// </summary>

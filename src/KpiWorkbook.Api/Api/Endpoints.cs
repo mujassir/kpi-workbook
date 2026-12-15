@@ -278,6 +278,39 @@ public static class Endpoints
         }).RequireAuthorization(Roles.GroupAdmin);
 
         // ── Dashboard layouts: the KPI tiles of each dashboard section. Everyone reads them; group admins arrange them. ──
+        // ── The Trends page's layout: everyone reads it; group admins edit it (Edit page on Trends). ──
+        kpi.MapGet("/dashboards/trends-layout", (KpiTrendsLayout s, CancellationToken ct) => s.GetAsync(ct));
+        kpi.MapPut("/dashboards/trends-layout", (TrendsLayout body, ClaimsPrincipal user, KpiTrendsLayout s, CancellationToken ct) =>
+            s.SaveAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapDelete("/dashboards/trends-layout", async (ClaimsPrincipal user, KpiTrendsLayout s, CancellationToken ct) =>
+        {
+            await s.ResetAsync(user.Identity!.Name!, ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Roles.GroupAdmin);
+
+        // ── Custom dashboards: everyone reads them (the menu and the pages); group admins add, clone, edit, lay out, retire and delete them. ──
+        kpi.MapGet("/dashboards/pages", (KpiDashboards s, CancellationToken ct) => s.ListPagesAsync(ct));
+        kpi.MapPost("/dashboards/pages", (DashboardPageEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.AddPageAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPost("/dashboards/pages/{key}/clone", (string key, DashboardPageEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.ClonePageAsync(key, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPut("/dashboards/pages/order", (DashboardPageOrder body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.OrderAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPut("/dashboards/pages/{key}", (string key, DashboardPageEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.EditPageAsync(key, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPut("/dashboards/pages/{key}/layout", (string key, DashboardPageLayoutEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.SaveLayoutAsync(key, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapDelete("/dashboards/pages/{key}/layout", (string key, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.ResetLayoutAsync(key, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPost("/dashboards/pages/{key}/retire", (string key, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.SetStatusAsync(key, true, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPost("/dashboards/pages/{key}/restore", (string key, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.SetStatusAsync(key, false, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapDelete("/dashboards/pages/{key}", async (string key, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+        {
+            await s.DeletePageAsync(key, user.Identity!.Name!, ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapGet("/dashboards", (KpiDashboards s, CancellationToken ct) => s.ListAsync(ct));
         kpi.MapPut("/dashboards/{section}", (string section, DashboardLayoutEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
             s.SaveAsync(section, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);

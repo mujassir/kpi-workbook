@@ -226,6 +226,22 @@ table.data th {
   padding: 10px 14px; white-space: nowrap; position: sticky; top: 0; z-index: 1;
 }
 table.data th.num { text-align: right; }
+/* A list that fits its width (v-table [fit]): headers wrap, cells break long words. */
+table.data.fit th { white-space: normal; vertical-align: bottom; }
+table.data.fit th, table.data.fit td { padding-left: 10px; padding-right: 10px; }
+/* When the list is narrower than its columns need, each row becomes a card, one "label  value" line per column. */
+.table-wrap.fit-wrap { container-type: inline-size; }
+@container (max-width: 880px) {
+  table.data.fit thead { display: none; }
+  table.data.fit, table.data.fit tbody, table.data.fit tr, table.data.fit td { display: block; width: auto; }
+  table.data.fit tbody tr { padding: 6px 0; border-bottom: 1px solid var(--border); }
+  table.data.fit tbody tr:last-child { border-bottom: 0; }
+  table.data.fit td { display: grid; grid-template-columns: minmax(7rem, 40%) 1fr; gap: 0 10px; border-bottom: 0; padding: 4px 12px; text-align: left; }
+  table.data.fit td::before { content: attr(data-label); color: var(--text-3); font-size: 12px; font-weight: 600; }
+  table.data.fit td > .expr { grid-column: 2; }
+  table.data.fit td[colspan] { display: block; }
+  table.data.fit td[colspan]::before { content: none; }
+}
 table.data th button { all: unset; cursor: pointer; display: inline; border-radius: 4px; }
 table.data th.num button { width: 100%; text-align: right; }
 table.data th button:hover { color: var(--text); }

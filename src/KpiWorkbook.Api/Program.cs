@@ -25,6 +25,7 @@ builder.Services.AddDbContext<KpiDbContext>(o => o.UseSqlite($"Data Source={Path
 builder.Services.AddScoped<KpiService>();
 builder.Services.AddScoped<KpiFormulaService>();
 builder.Services.AddScoped<KpiDashboards>();
+builder.Services.AddScoped<KpiTrendsLayout>();
 builder.Services.AddScoped<UserService>();
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = Endpoints.MaxUpload);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = Endpoints.MaxUpload);
@@ -75,6 +76,7 @@ using (var scope = app.Services.CreateScope())
     var kpiService = scope.ServiceProvider.GetRequiredService<KpiService>();
     await kpiService.SeedAsync(default);
     await KpiFormulaSeed.RunAsync(db); // the KPI formulas held in the database (Settings → KPI formulas)
+    await KpiDashboards.SeedPagesAsync(db, default); // the custom dashboards, once: copies of the app's own pages
     await kpiService.RecalculateOutdatedAsync(default); // weeks calculated by an earlier version
     if (args.Contains("--reset-admin"))
     {

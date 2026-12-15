@@ -29,6 +29,7 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
     public DbSet<KpiEngineSetting> KpiEngineSettings => Set<KpiEngineSetting>();
     public DbSet<KpiEngineChange> KpiEngineChanges => Set<KpiEngineChange>();
     public DbSet<KpiDashboardLayout> KpiDashboardLayouts => Set<KpiDashboardLayout>();
+    public DbSet<KpiDashboardPage> KpiDashboardPages => Set<KpiDashboardPage>();
     public DbSet<KpiGroupDefinition> KpiGroups => Set<KpiGroupDefinition>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -61,6 +62,7 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
         b.Entity<KpiEngineSetting>().HasKey(p => p.Key);
         b.Entity<KpiEngineChange>().HasIndex(c => c.At);
         b.Entity<KpiDashboardLayout>().HasKey(l => l.Section);
+        b.Entity<KpiDashboardPage>().HasKey(l => l.Key);
         b.Entity<KpiGroupDefinition>().HasKey(g => g.Key);
 
         // The app's own time stamps are written as DateTime.UtcNow, but SQLite gives them back with no kind, and the browser

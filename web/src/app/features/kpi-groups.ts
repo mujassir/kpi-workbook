@@ -5,6 +5,8 @@ import { firstValueFrom } from 'rxjs';
 import { Api } from '../core/api';
 import { toApiError } from '../core/auth';
 import { KpiGroupDto, KpiGroups } from '../core/kpi-groups';
+import { apiResource } from '../core/resource';
+import { FormulaListItem } from './kpi-formulas.models';
 import { Confirm } from '../shared/confirm';
 import { UI } from '../shared/ui';
 import { STYLES } from './kpi-formulas';
@@ -39,9 +41,11 @@ interface Row { key: string; name: string; builtIn: boolean; kpis: string[]; }
                   <td class="k"><code class="k">{{ r.key }}</code>@if (r.builtIn) { <span class="chip">built-in</span> }</td>
                   <td class="nm"><input [ngModel]="r.name" (ngModelChange)="rename(i, $event)" maxlength="60" autocomplete="off" [attr.aria-label]="'Name of group ' + r.key"
                     [class.bad]="nameProblem(r)" /></td>
-                  <td class="codes">
-                    @for (c of r.kpis; track c) { <a [routerLink]="['/kpi-engine/kpis', c]"><code>{{ c }}</code></a> }
-                    @empty { <span class="faint">None</span> }
+                  <td>
+                    <div class="codes">
+                      @for (c of r.kpis; track c) { <a [routerLink]="['/kpi-engine/kpis', c]" [attr.title]="kpiName(c)" [attr.aria-label]="c + (kpiName(c) ? ' · ' + kpiName(c) : '')"><code>{{ c }}</code></a> }
+                      @empty { <span class="faint">None</span> }
+                    </div>
                   </td>
                   <td class="act">
                     @if (!r.builtIn) {
@@ -85,7 +89,7 @@ interface Row { key: string; name: string; builtIn: boolean; kpis: string[]; }
     table.gl .nm { width: 38%; }
     table.gl input { width: 100%; max-width: 380px; box-sizing: border-box; }
     table.gl input.bad { border-color: var(--bad); }
-    .codes { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+    .codes { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { margin-left: 8px; font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; }
     .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .add { display: flex; gap: 10px 14px; align-items: flex-start; flex-wrap: wrap; }
@@ -102,6 +106,10 @@ export class KpiGroupsPage {
   private api = inject(Api);
   private ask = inject(Confirm);
   groups = inject(KpiGroups);
+  /** The KPIs' names, shown when pointing at a code. */
+  private kpiList = apiResource<FormulaListItem[]>(() => 'kpi/formulas');
+  private names = computed(() => new Map((this.kpiList.value() ?? []).map(k => [k.definition.code, k.definition.name])));
+  kpiName = (code: string) => this.names().get(code) ?? null;
 
   /** The groups as last loaded or saved: what the edits are compared with. */
   private saved = signal<Row[]>([]);

@@ -332,8 +332,8 @@ export interface Col<T = any> {
         </div>
       </div>
     }
-    <div class="table-wrap">
-      <table class="data">
+    <div class="table-wrap" [class.fit-wrap]="fit()">
+      <table class="data" [class.fit]="fit()">
         <caption class="sr-only">{{ caption() }}</caption>
         <thead>
           <tr>
@@ -350,7 +350,7 @@ export interface Col<T = any> {
           @for (r of visible(); track $index) {
             <tr>
               @for (c of columns(); track c.key) {
-                <td [class.num]="isNum(c)" [class.bad]="!!c.bad?.(r)">
+                <td [class.num]="isNum(c)" [class.bad]="!!c.bad?.(r)" [attr.data-label]="fit() ? c.label : null">
                   @switch (c.type ?? 'text') {
                     @case ('money') { <ng-container *ngTemplateOutlet="linked; context: { c, r, text: blank(c, r) ? '' : (val(c, r) | money:(c.dp ?? 2)) }" /> }
                     @case ('num') { <ng-container *ngTemplateOutlet="linked; context: { c, r, text: blank(c, r) ? '' : (val(c, r) | num:(c.dp ?? 2)) }" /> }
@@ -431,6 +431,8 @@ export class Table {
   total = input<any>(null);
   caption = input<string>('');
   empty = input<string>('No rows.');
+  /** Fit the container's width: headers wrap and no column holds a minimum width, so the list does not scroll sideways. */
+  fit = input(false);
   /** Initial sort column; used until the user clicks a header. Numeric columns default descending. */
   sortBy = input<string | null>(null);
   /** For a list the server sorts and pages: the current sort. Header clicks only ask for a new one. */

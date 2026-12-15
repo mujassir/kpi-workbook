@@ -16,7 +16,10 @@ public sealed record EngineChangeDto(Guid Id, DateTime At, string By, string Kin
 /// <param name="Dashboards">The arranged dashboard sections (section → KPI codes in tile order); a section not listed shows its default tiles. Null in files from before dashboard layouts: they are left as they are.</param>
 public sealed record EngineSetupFile(string App, int Format, DateTime ExportedAt, string ExportedBy, string CalculationSource,
     List<EngineSetupKpi> Kpis, List<EngineSetupDataset> Datasets, Dictionary<string, JsonElement> Parameters,
-    Dictionary<string, List<string>>? Dashboards = null, List<EngineSetupGroup>? Groups = null);
+    Dictionary<string, List<string>>? Dashboards = null, List<EngineSetupGroup>? Groups = null, List<EngineSetupPage>? Pages = null,
+    TrendsLayout? Trends = null);
+/// <summary>A custom dashboard in the file. An import adds the ones this app lacks and updates the others; it deletes none. Null list: files from before custom dashboards.</summary>
+public sealed record EngineSetupPage(string Key, string Label, string Title, string Purpose, string Icon, string Status, bool Seeded, DashboardLayoutJson Layout);
 /// <summary>A KPI group in the file, in the file's order. An import adds the groups this app lacks and renames the others; it deletes none.</summary>
 public sealed record EngineSetupGroup(string Key, string Name);
 /// <param name="Custom">A KPI created in the KPI Engine: an import creates it in an app that does not have it (with its Group and Aggregation).</param>
@@ -82,6 +85,8 @@ public sealed partial class KpiFormulaService
         var parameters = await db.KpiParameters.AsNoTracking().OrderBy(p => p.SortOrder).ToListAsync(ct);
         var layouts = await db.KpiDashboardLayouts.AsNoTracking().ToListAsync(ct);
         var groups = await GroupNamesAsync(db, ct);
+        var pages = await db.KpiDashboardPages.AsNoTracking().OrderBy(p => p.SortOrder).ToListAsync(ct);
+        var trends = KpiTrendsLayout.Read((await db.KpiEngineSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == KpiTrendsLayout.SettingKey, ct))?.Value);
         return new EngineSetupFile(SetupApp, SetupFormat, DateTime.UtcNow, user, await KpiFormulaStore.SourceAsync(db, ct),
             defs.Select(d => new EngineSetupKpi(d.Code, new DefinitionEdit(d.Name, d.Unit, d.Better, d.Method, d.SourceText, d.Rolling),
                 formulas.TryGetValue(d.Code, out var f) ? ToEdit(f) : null, formulas.GetValueOrDefault(d.Code)?.Version,
@@ -90,7 +95,9 @@ public sealed partial class KpiFormulaService
             parameters.ToDictionary(p => p.Key, p => JsonDocument.Parse(p.ValueJson).RootElement.Clone()),
             layouts.Where(l => KpiDashboards.Sections.Contains(l.Section)).OrderBy(l => Array.IndexOf(KpiDashboards.Sections, l.Section))
                 .ToDictionary(l => l.Section, KpiDashboards.Codes),
-            groups.Select(g => new EngineSetupGroup(g.Key, g.Value)).ToList());
+            groups.Select(g => new EngineSetupGroup(g.Key, g.Value)).ToList(),
+            pages.Select(p => new EngineSetupPage(p.Key, p.Label, p.Title, p.Purpose, p.Icon, p.Status, p.Seeded, KpiDashboards.Layout(p))).ToList(),
+            trends);
     }
 
     /// <summary>The same setup as a workbook to read and review (KpiEngineSetupExcel).</summary>
@@ -258,6 +265,52 @@ public sealed partial class KpiFormulaService
                 warnings.Add($"Dashboard section {section} is not in this app: left out.");
         }
 
+        // Custom dashboards: added when this app lacks them, else updated to the file's; none deleted.
+        var pageRows = await db.KpiDashboardPages.ToListAsync(ct);
+        var newPages = new List<(EngineSetupPage Page, string Json)>();
+        if (file.Pages is { } filePages)
+        {
+            var known = defs.Keys.Concat(newKpis.Keys).ToDictionary(c => c, c => defs.TryGetValue(c, out var x) ? x.Code : c, StringComparer.OrdinalIgnoreCase);
+            foreach (var fp in filePages)
+            {
+                var key = fp?.Key?.Trim().ToLowerInvariant() ?? "";
+                if (fp is null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[a-z0-9][a-z0-9-]{1,39}$") || string.IsNullOrWhiteSpace(fp.Label) || string.IsNullOrWhiteSpace(fp.Title)
+                    || fp.Label.Trim().Length > KpiDashboards.MaxLabel || fp.Title.Trim().Length > KpiDashboards.MaxTitle || (fp.Purpose?.Trim().Length ?? 0) > KpiDashboards.MaxPurpose)
+                { warnings.Add($"Custom dashboard {fp?.Key}: not a custom dashboard: left out."); continue; }
+                var layout = KpiDashboards.Clean(fp.Layout ?? new([], []), known, w => warnings.Add($"Custom dashboard {key}: {w}"));
+                var json = KpiDashboards.Serialize(layout);
+                var icon = KpiDashboards.Icons.Contains(fp.Icon) ? fp.Icon : "dashboard";
+                var status = fp.Status == KpiDashboards.Retired ? KpiDashboards.Retired : KpiDashboards.Active;
+                var page = fp with { Key = key, Label = fp.Label.Trim(), Title = fp.Title.Trim(), Purpose = fp.Purpose?.Trim() ?? "", Icon = icon, Status = status, Layout = layout };
+                var mine = pageRows.FirstOrDefault(r => r.Key == key);
+                if (mine is null) { newPages.Add((page, json)); changes.Add(new EngineImportChange("page", key, $"Add the custom dashboard {page.Label}")); continue; }
+                var what = new List<string>();
+                if (mine.Label != page.Label) what.Add("menu label");
+                if (mine.Title != page.Title) what.Add("title");
+                if (mine.Purpose != page.Purpose) what.Add("purpose");
+                if (mine.Icon != page.Icon) what.Add("icon");
+                if (mine.Status != page.Status) what.Add(page.Status == KpiDashboards.Retired ? "retired" : "brought back");
+                if (KpiDashboards.Serialize(KpiDashboards.Layout(mine)) != json) what.Add("layout");
+                if (what.Count == 0) continue;
+                newPages.Add((page, json));
+                changes.Add(new EngineImportChange("page", key, "Change " + string.Join(", ", what)));
+            }
+        }
+
+        // The Trends page: as the file lays it out (a file without one leaves it as it is).
+        var trendsRow = await db.KpiEngineSettings.FirstOrDefaultAsync(s => s.Key == KpiTrendsLayout.SettingKey, ct);
+        string? newTrends = null;
+        if (file.Trends is { } fileTrends)
+        {
+            var known = defs.Keys.Concat(newKpis.Keys).ToDictionary(c => c, c => defs.TryGetValue(c, out var x) ? x.Code : c, StringComparer.OrdinalIgnoreCase);
+            var json = KpiTrendsLayout.Write(KpiTrendsLayout.Clean(fileTrends, known, warnings.Add));
+            if (trendsRow is null || KpiTrendsLayout.Write(KpiTrendsLayout.Read(trendsRow.Value)!) != json)
+            {
+                newTrends = json;
+                changes.Add(new EngineImportChange("trends", "Trends", "Lay out the Trends page as the file does"));
+            }
+        }
+
         var source = await KpiFormulaStore.SourceAsync(db, ct);
         if (!string.Equals(file.CalculationSource, source, StringComparison.OrdinalIgnoreCase))
             warnings.Add($"The file's app used the {SourceName(file.CalculationSource)}; this app keeps the {SourceName(source)} (change it on this page).");
@@ -329,6 +382,19 @@ public sealed partial class KpiFormulaService
             if (row is null) db.KpiDashboardLayouts.Add(row = new KpiDashboardLayout { Section = section });
             (row.CodesJson, row.UpdatedBy, row.UpdatedAt) = (JsonSerializer.Serialize(codes), user, now);
         }
+        if (newTrends is not null)
+        {
+            if (trendsRow is null) db.KpiEngineSettings.Add(trendsRow = new KpiEngineSetting { Key = KpiTrendsLayout.SettingKey });
+            (trendsRow.Value, trendsRow.UpdatedBy, trendsRow.UpdatedAt) = (newTrends, user, now);
+        }
+        var pageOrder = pageRows.Select(r => r.SortOrder).DefaultIfEmpty(0).Max();
+        foreach (var (pg, json) in newPages)
+        {
+            var row = pageRows.FirstOrDefault(r => r.Key == pg.Key);
+            if (row is null) db.KpiDashboardPages.Add(row = new KpiDashboardPage { Key = pg.Key, SortOrder = ++pageOrder, Seeded = pg.Seeded, CreatedBy = user, CreatedAt = now });
+            (row.Label, row.Title, row.Purpose, row.Icon, row.Status, row.LayoutJson, row.UpdatedBy, row.UpdatedAt) =
+                (pg.Label, pg.Title, pg.Purpose, pg.Icon, pg.Status, json, user, now);
+        }
         await db.SaveChangesAsync(ct);
         foreach (var (code, f) in newFormulas)
         {
@@ -361,7 +427,7 @@ public sealed partial class KpiFormulaService
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         // The dashboards read the formulas when the engine is the source, and always for the KPIs created in the engine.
-        var recalc = changes.Any(c => c.Kind is not ("dashboard" or "group")) && await FormulasInUseAsync(ct);
+        var recalc = changes.Any(c => c.Kind is not ("dashboard" or "group" or "page" or "trends")) && await FormulasInUseAsync(ct);
         if (recalc) await kpi.RecalculateAllAsync(ct);
         return result with { Applied = true, Recalculated = recalc };
     }

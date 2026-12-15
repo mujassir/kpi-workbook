@@ -1,8 +1,11 @@
 import { KpiGroupsPage } from './features/kpi-groups';
 import { Routes } from '@angular/router';
 import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
-import { Dashboard, GroupPage, TrendsPage } from './features/dashboards';
+import { Dashboard, GroupPage } from './features/dashboards';
+import { TrendsPage } from './features/trends';
 import { SettingsImportPage } from './features/settings-import';
+import { CustomDashboardPage } from './features/custom-dashboard';
+import { CustomDashboardsSettingsPage } from './features/custom-dashboards-settings';
 import { KpiDatasetEditorPage, KpiDatasetsPage, KpiFormulaEditorPage, KpiEngineConfigPage, KpiFormulasPage, KpiParametersPage } from './features/kpi-formulas';
 import { KpiNewPage } from './features/kpi-new';
 import { unsavedGuard } from './core/unsaved';
@@ -28,7 +31,8 @@ export const routes: Routes = [
       { path: 'dashboards/cancellations', component: Dashboard, data: { view: 'cancellations' }, title: 'Cancellations · OR Performance Dashboard' },
       { path: 'dashboards/rejections', component: Dashboard, data: { view: 'rejections' }, title: 'Insurance rejections · OR Performance Dashboard' },
       { path: 'dashboards/above-target', component: Dashboard, data: { view: 'above' }, title: 'Above-target cases · OR Performance Dashboard' },
-      { path: 'dashboards/trends', component: TrendsPage, title: 'Trends · OR Performance Dashboard' },
+      { path: 'dashboards/trends', component: TrendsPage, canDeactivate: [unsavedGuard], title: 'Trends · OR Performance Dashboard' },
+      { path: 'custom/:key', component: CustomDashboardPage, canDeactivate: [unsavedGuard], title: 'Custom dashboard · OR Performance Dashboard' },
       { path: 'weeks', component: WeeksPage, title: 'Week history · OR Performance Dashboard' },
       { path: 'weeks/new', component: NewWeekPage, canActivate: [addWeekGuard], title: 'Add week · OR Performance Dashboard' },
       { path: 'weeks/import', component: PastWeeksPage, canActivate: [addWeekGuard], title: 'Import past weeks · OR Performance Dashboard' },
@@ -54,6 +58,7 @@ export const routes: Routes = [
         { path: 'cancellation-rules', component: CancellationRulesPage, canDeactivate: [unsavedGuard], canActivate: [groupAdminGuard], title: 'Cancellation mapping · OR Performance Dashboard' },
         { path: 'surgeons', component: SurgeonsPage, title: 'Surgeon roster · OR Performance Dashboard' },
         { path: 'users', component: UsersPage, canActivate: [groupAdminGuard], title: 'Users · OR Performance Dashboard' },
+        { path: 'custom-dashboards', component: CustomDashboardsSettingsPage, canActivate: [groupAdminGuard], title: 'Custom dashboards · OR Performance Dashboard' },
         { path: 'import', component: SettingsImportPage, canActivate: [groupAdminGuard], title: 'Import settings · OR Performance Dashboard' },
       ] },
     ],

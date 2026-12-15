@@ -1175,7 +1175,7 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
 };
 
 const KIND_LABELS: Record<string, string> = {
-  source: 'Source', formula: 'Formula', dataset: 'Dataset', parameters: 'Parameters', parameter: 'Parameter', definition: 'Definition', import: 'Import', kpi: 'KPI', dashboard: 'Dashboard', group: 'KPI group',
+  source: 'Source', formula: 'Formula', dataset: 'Dataset', parameters: 'Parameters', parameter: 'Parameter', definition: 'Definition', import: 'Import', kpi: 'KPI', dashboard: 'Dashboard', group: 'KPI group', page: 'Custom dashboard', trends: 'Trends',
 };
 
 /** The KPI Engine's settings: which calculation the dashboards use for the KPI values. Switching recalculates every stored week. */
@@ -1289,6 +1289,8 @@ const KIND_LABELS: Record<string, string> = {
                       <td>{{ e.by }}</td>
                       <td>@if (e.subject) {
                           @if (e.kind === 'formula' || e.kind === 'definition' || e.kind === 'kpi') { <a class="mono" [routerLink]="['/kpi-engine/kpis', e.subject]">{{ e.subject }}</a>: } @else if (e.kind === 'group') { <a routerLink="/kpi-engine/groups">{{ e.subject || 'Groups' }}</a>: }
+                          @else if (e.kind === 'trends') { <a routerLink="/dashboards/trends">Trends</a>: }
+                          @else if (e.kind === 'page' && e.subject) { <a class="mono" [routerLink]="['/custom', e.subject]">{{ e.subject }}</a>: }
                           @else if (e.kind === 'dataset') { <a class="mono" [routerLink]="['/kpi-engine/datasets', e.subject]">{{ e.subject }}</a>: }
                           @else { <span class="mono">{{ e.subject }}</span>: }
                         }
