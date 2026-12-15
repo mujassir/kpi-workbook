@@ -68,7 +68,7 @@ public sealed record PreviewResult(PreviewWeek? Week, List<PreviewWeek> Weeks, d
 /// the data dictionary, previews and the parity check against KpiCalculator. Nothing here changes a week's stored result: the
 /// dashboards keep using the coded calculation until a KPI's Engine is switched (a later release).
 /// </summary>
-public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
+public sealed partial class KpiFormulaService(KpiDbContext db, KpiService kpi)
 {
     public const string Draft = "draft", Published = "published", Archived = "archived";
 
@@ -223,6 +223,8 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         if (string.IsNullOrWhiteSpace(e.Name)) throw AppError.Invalid("Give the KPI a name.");
         if (!Units.Contains(e.Unit)) throw AppError.Invalid($"The unit is one of: {string.Join(", ", Units)}.");
         if (!Betters.Contains(e.Better)) throw AppError.Invalid("Better is higher, lower or none.");
+        var changed = DefinitionChanges(d, e);
+        if (changed.Count > 0) Log("definition", d.Code, $"Edited the definition: {string.Join(", ", changed)}", user);
         (d.Name, d.Unit, d.Better, d.Method, d.SourceText, d.Rolling, d.UpdatedBy, d.UpdatedAt) =
             (e.Name.Trim(), e.Unit, e.Better, e.Method?.Trim() ?? "", e.SourceText?.Trim() ?? "", e.Rolling, user, DateTime.UtcNow);
         await db.SaveChangesAsync(ct);
@@ -259,6 +261,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         if (problems.Count > 0) throw AppError.Invalid($"Fix the draft first: {problems[0].Where}: {problems[0].Message}");
         await db.KpiFormulas.Where(f => f.Code == d.Code && f.Status == Published).ExecuteUpdateAsync(s => s.SetProperty(f => f.Status, Archived), ct);
         (draft.Status, draft.PublishedBy, draft.PublishedAt) = (Published, user, DateTime.UtcNow);
+        Log("formula", d.Code, $"Published version {draft.Version}" + (string.IsNullOrWhiteSpace(draft.Notes) ? "" : $": {draft.Notes}"), user);
         await db.SaveChangesAsync(ct);
         await db.KpiParityResults.Where(p => p.Code == d.Code).ExecuteDeleteAsync(ct);
         db.ChangeTracker.Clear();
@@ -369,6 +372,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
             if (checker.CheckFormula(f) is [var first, ..]) throw AppError.Invalid($"KPI {f.Code} would break: {first.Where}: {first.Message}");
         await db.KpiDatasets.Where(d => d.Key == key && d.Status == Published).ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, Archived), ct);
         (draft.Status, draft.PublishedBy, draft.PublishedAt) = (Published, user, DateTime.UtcNow);
+        Log("dataset", key, $"Published version {draft.Version}", user);
         await db.SaveChangesAsync(ct);
         await db.KpiParityResults.ExecuteDeleteAsync(ct); // the results may have changed: check again
         db.ChangeTracker.Clear();
@@ -413,6 +417,7 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
         if (s is null) db.KpiEngineSettings.Add(s = new KpiEngineSetting { Key = CalculationSourceKey });
         if (s.Value != value)
         {
+            Log("source", "", $"Switched the calculation source from {SourceName(s.Value)} to {SourceName(value)}; every stored week was recalculated", user);
             (s.Value, s.UpdatedBy, s.UpdatedAt) = (value, user, DateTime.UtcNow);
             await db.SaveChangesAsync(ct);
             db.ChangeTracker.Clear();
@@ -450,44 +455,60 @@ public sealed class KpiFormulaService(KpiDbContext db, KpiService kpi)
     public async Task<List<ParameterDto>> SaveParametersAsync(Dictionary<string, JsonElement?> values, string user, CancellationToken ct)
     {
         var rows = await db.KpiParameters.ToDictionaryAsync(p => p.Key, StringComparer.OrdinalIgnoreCase, ct);
+        var changed = new List<string>();
         foreach (var (k, v) in values)
         {
             if (!rows.TryGetValue(k, out var p)) throw AppError.Invalid($"There is no parameter @{k}.");
-            string json;
-            if (v is null || v.Value.ValueKind == JsonValueKind.Null) json = p.DefaultJson;
-            else
-            {
-                var e = v.Value;
-                switch (p.Type)
-                {
-                    case "number":
-                        var d = e.ValueKind == JsonValueKind.Number ? e.GetDouble()
-                            : e.ValueKind == JsonValueKind.String && double.TryParse(e.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) ? x
-                            : throw AppError.Invalid($"{p.Label} must be a number.");
-                        if (p.Min is { } lo && d < lo || p.Max is { } hi && d > hi) throw AppError.Invalid($"{p.Label} must be between {p.Min} and {p.Max}.");
-                        json = JsonSerializer.Serialize(d);
-                        break;
-                    case "list":
-                        if (e.ValueKind != JsonValueKind.Array) throw AppError.Invalid($"{p.Label} must be a list.");
-                        var items = e.EnumerateArray().Select(i => i.ToString().Trim()).Where(i => i.Length > 0).ToList();
-                        if (items.Count == 0) throw AppError.Invalid($"{p.Label} needs at least one value.");
-                        json = JsonSerializer.Serialize(items);
-                        break;
-                    default:
-                        var t = e.ValueKind == JsonValueKind.String ? e.GetString()?.Trim() : e.ToString();
-                        if (string.IsNullOrEmpty(t)) throw AppError.Invalid($"{p.Label} cannot be empty.");
-                        json = JsonSerializer.Serialize(t);
-                        break;
-                }
-            }
+            var json = ParamJson(p, v);
             if (json == p.ValueJson) continue;
+            changed.Add($"@{p.Key}: {Shown(p.ValueJson)} → {Shown(json)}");
             (p.ValueJson, p.UpdatedBy, p.UpdatedAt) = (json, user, DateTime.UtcNow);
         }
+        if (changed.Count > 0)
+            Log("parameters", "", changed.Count == 1 ? $"Changed {changed[0]}" : $"Changed {changed.Count} parameters", user, changed.Count == 1 ? null : changed);
         await db.SaveChangesAsync(ct);
         await db.KpiParityResults.ExecuteDeleteAsync(ct);
         db.ChangeTracker.Clear();
         await RecalculateIfLiveAsync(ct);
         return await ParametersListAsync(ct);
+    }
+
+    /// <summary>A parameter's new value as stored JSON, checked against its type and range; null gives its default.</summary>
+    private static string ParamJson(KpiParameter p, JsonElement? v)
+    {
+        if (v is null || v.Value.ValueKind == JsonValueKind.Null) return p.DefaultJson;
+        string json;
+        var e = v.Value;
+        switch (p.Type)
+        {
+            case "number":
+                var d = e.ValueKind == JsonValueKind.Number ? e.GetDouble()
+                    : e.ValueKind == JsonValueKind.String && double.TryParse(e.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) ? x
+                    : throw AppError.Invalid($"{p.Label} must be a number.");
+                if (p.Min is { } lo && d < lo || p.Max is { } hi && d > hi) throw AppError.Invalid($"{p.Label} must be between {p.Min} and {p.Max}.");
+                json = JsonSerializer.Serialize(d);
+                break;
+            case "list":
+                if (e.ValueKind != JsonValueKind.Array) throw AppError.Invalid($"{p.Label} must be a list.");
+                var items = e.EnumerateArray().Select(i => i.ToString().Trim()).Where(i => i.Length > 0).ToList();
+                if (items.Count == 0) throw AppError.Invalid($"{p.Label} needs at least one value.");
+                json = JsonSerializer.Serialize(items);
+                break;
+            default:
+                var t = e.ValueKind == JsonValueKind.String ? e.GetString()?.Trim() : e.ToString();
+                if (string.IsNullOrEmpty(t)) throw AppError.Invalid($"{p.Label} cannot be empty.");
+                json = JsonSerializer.Serialize(t);
+                break;
+        }
+        return json;
+    }
+
+    /// <summary>A stored JSON value as the change log shows it: 30, "text", [a, b].</summary>
+    private static string Shown(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var e = doc.RootElement;
+        return e.ValueKind == JsonValueKind.Array ? "[" + string.Join(", ", e.EnumerateArray().Select(x => x.ToString())) + "]" : e.ToString();
     }
 
     // ── Catalog and checks ───────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace KpiWorkbook.Api.Data;
 
@@ -26,6 +27,7 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
     public DbSet<KpiField> KpiFields => Set<KpiField>();
     public DbSet<KpiParityResult> KpiParityResults => Set<KpiParityResult>();
     public DbSet<KpiEngineSetting> KpiEngineSettings => Set<KpiEngineSetting>();
+    public DbSet<KpiEngineChange> KpiEngineChanges => Set<KpiEngineChange>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -55,5 +57,19 @@ public sealed class KpiDbContext(DbContextOptions<KpiDbContext> options) : DbCon
         b.Entity<KpiField>().HasIndex(f => new { f.Source, f.SortOrder });
         b.Entity<KpiParityResult>().HasKey(p => p.Code);
         b.Entity<KpiEngineSetting>().HasKey(p => p.Key);
+        b.Entity<KpiEngineChange>().HasIndex(c => c.At);
+
+        // The app's own time stamps are written as DateTime.UtcNow, but SQLite gives them back with no kind, and the browser
+        // would read them as local time. Read them as UTC. The times from the hospital files (WeekStart, SurgeryDate, RequestedAt…)
+        // are the hospital's clock times and stay as they are.
+        var utc = new ValueConverter<DateTime, DateTime>(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+        var utcOrNull = new ValueConverter<DateTime?, DateTime?>(v => v, v => v == null ? v : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc));
+        foreach (var e in b.Model.GetEntityTypes())
+            foreach (var p in e.GetProperties().Where(p => UtcStamps.Contains(p.Name)))
+                if (p.ClrType == typeof(DateTime)) p.SetValueConverter(utc);
+                else if (p.ClrType == typeof(DateTime?)) p.SetValueConverter(utcOrNull);
     }
+
+    /// <summary>The columns that hold the app's own UTC time stamps.</summary>
+    public static readonly HashSet<string> UtcStamps = ["CreatedAt", "UpdatedAt", "PublishedAt", "CheckedAt", "At", "LockedUntil", "LastSignInAt"];
 }

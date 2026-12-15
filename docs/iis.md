@@ -60,6 +60,11 @@ above, keeps every week's stored result and every row and setting as it was, and
 To go back to the previous version, stop the site, put the old files and the backed-up `kpi.db` back, and start it.
 The new version's database is not meant for the old version.
 
+The update that brought the **change log** and **Export to Excel** on Engine settings adds one table, `KpiEngineChanges`;
+nothing existing is changed. The change log starts empty: it records changes from then on. The app's own time stamps
+(last changed, published, last sign-in) are now sent as UTC, so pages show them in the viewer's local time; the times
+from the hospital files are unchanged.
+
 ## PUT, PATCH and DELETE (WebDAV)
 
 The API uses PUT, PATCH and DELETE (users, settings, weeks). When the IIS **WebDAV Publishing** feature is installed, its module and handler catch PUT and DELETE first and answer 405 Method Not Allowed (or 401), so saving settings or deleting a week or user fails.

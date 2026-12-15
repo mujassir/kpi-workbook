@@ -131,6 +131,15 @@ export function byCode(a: string, b: string): number {
 
 /** Which calculation the app is set to use for the KPIs. A stored choice only: nothing calculates from it yet. */
 export type CalculationSource = 'code' | 'engine';
+/** One line of the Engine settings change log. */
+export interface EngineChange { id: string; at: string; by: string; kind: string; subject: string; summary: string; details: string[]; }
+
+/** What importing a setup file changes (or changed, when applied). */
+export interface EngineImportResult {
+  applied: boolean; fileName: string | null; exportedBy: string | null; exportedAt: string | null;
+  changes: { kind: string; subject: string; summary: string }[]; warnings: string[]; recalculated: boolean;
+}
+
 export interface EngineConfig {
   calculationSource: CalculationSource; updatedBy: string | null; updatedAt: string | null;
   kpis: number; checked: number; matching: number; lastCheckedAt: string | null;

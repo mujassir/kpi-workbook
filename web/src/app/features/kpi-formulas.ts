@@ -4,15 +4,16 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom, map } from 'rxjs';
-import { Api } from '../core/api';
+import { API, Api } from '../core/api';
 import { toApiError } from '../core/auth';
 import { HospitalStore } from '../core/hospital';
 import { apiResource } from '../core/resource';
 import { Confirm } from '../shared/confirm';
+import { Download } from '../shared/download';
 import { UI } from '../shared/ui';
 import { EngineGuide, EngineGuideButton, EngineSource, ExprInput, FormulaPreview } from './kpi-formulas.parts';
 import {
-  BETTERS, CalculationSource, DatasetDetail, EngineConfig, DatasetEdit, DatasetListItem, DefinitionEdit, FORMULA_LABELS, FormulaCatalog, FormulaDetail, FormulaEdit, FormulaListItem, FormulaProblem,
+  BETTERS, CalculationSource, DatasetDetail, EngineChange, EngineConfig, EngineImportResult, DatasetEdit, DatasetListItem, DefinitionEdit, FORMULA_LABELS, FormulaCatalog, FormulaDetail, FormulaEdit, FormulaListItem, FormulaProblem,
   MODES, OPS, OP_LABELS, ParameterDto, byCode, PreviewRequest, PreviewResult, SOURCES, StepEdit, UNITS, diffFields, emptyStep,
 } from './kpi-formulas.models';
 
@@ -1128,10 +1129,14 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
   engine: { title: 'KPI Engine formulas', text: 'The KPIs are calculated by the published formulas, datasets and parameters held in the KPI Engine.' },
 };
 
+const KIND_LABELS: Record<string, string> = {
+  source: 'Source', formula: 'Formula', dataset: 'Dataset', parameters: 'Parameters', parameter: 'Parameter', definition: 'Definition', import: 'Import',
+};
+
 /** The KPI Engine's settings: which calculation the dashboards use for the KPI values. Switching recalculates every stored week. */
 @Component({
   selector: 'v-kpi-engine-config',
-  imports: [RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton],
+  imports: [RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton, Download],
   template: `
     <v-page title="Engine settings" purpose="Which calculation the dashboards use for the KPI values.">
       <ng-container actions><v-engine-guide-btn [(open)]="about" />
@@ -1181,6 +1186,83 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
               <li>The parity check and the previews always compare the formulas with the built-in code.</li>
             </ul>
           </section>
+
+          <section class="card">
+            <h2>Export setup</h2>
+            <p class="help">Download the engine's setup as an Excel workbook to read or review: every KPI's definition and published formula, the published
+              datasets (one row per step) and the parameters with their values and defaults. Drafts and earlier versions are not included.</p>
+            <div class="setup-actions">
+              <v-download [url]="API + '/kpi/engine-config/export/excel'" label="Export to Excel" preparing="Preparing the workbook…" fallbackName="KPI Engine setup.xlsx" />
+              @if (SHOW_IMPORT) {
+              <label class="btn" [class.disabled]="busy() || importing()">
+                <input type="file" accept=".json,application/json" (change)="pick($event)" [disabled]="busy() || importing()" hidden />
+                {{ importing() && !plan() ? 'Reading the file…' : 'Import setup…' }}
+              </label>
+              }
+            </div>
+            @if (plan(); as p) {
+              <div class="plan" role="region" aria-label="What the import changes">
+                <p class="plan-head"><b>{{ p.fileName }}</b>
+                  @if (p.exportedBy) { <span class="faint">exported by {{ p.exportedBy }}, {{ p.exportedAt | date:'d MMM y, HH:mm' }}</span> }</p>
+                @for (w of p.warnings; track w) { <p class="notice warn">{{ w }}</p> }
+                @if (!p.changes.length) { <p class="faint">Nothing to import: this app already has the same setup.</p> }
+                @else {
+                  <table class="log">
+                    <thead><tr><th>Type</th><th>What</th><th>Change</th></tr></thead>
+                    <tbody>
+                      @for (ch of p.changes; track ch.kind + ch.subject) {
+                        <tr><td><span class="chip">{{ KIND_LABELS[ch.kind] ?? ch.kind }}</span></td><td class="mono">{{ ch.subject }}</td><td>{{ ch.summary }}</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                  <p class="help">Each formula and dataset is published as a new version; the earlier versions stay in their history and can be restored.
+                    @if (c.calculationSource === 'engine') { The KPI Engine is the calculation source, so every stored week is recalculated. }</p>
+                }
+                <div class="setup-actions">
+                  @if (p.changes.length) {
+                    <button class="btn primary" type="button" (click)="applyImport()" [disabled]="importing()">
+                      {{ importing() ? 'Importing…' : 'Import ' + p.changes.length + (p.changes.length === 1 ? ' change' : ' changes') }}</button>
+                  }
+                  <button class="btn" type="button" (click)="cancelImport()" [disabled]="importing()">{{ p.changes.length ? 'Cancel' : 'Close' }}</button>
+                </div>
+              </div>
+            }
+          </section>
+
+          <section class="card">
+            <h2>Change log</h2>
+            <p class="help">What changed the KPI values, newest first: the calculation source, published formulas and datasets, parameters, definitions and imports.</p>
+            @if (changes.isLoading() && !log().length) { <p class="faint">Loading…</p> }
+            @else if (!log().length) { <p class="faint">No changes yet.</p> }
+            @else {
+              <table class="log">
+                <thead><tr><th>When</th><th>Who</th><th>Change</th></tr></thead>
+                <tbody>
+                  @for (e of shownLog(); track e.id) {
+                    <tr>
+                      <td class="nowrap">{{ e.at | date:'d MMM y, HH:mm' }}</td>
+                      <td>{{ e.by }}</td>
+                      <td>@if (e.subject) {
+                          @if (e.kind === 'formula' || e.kind === 'definition') { <a class="mono" [routerLink]="['/kpi-engine/kpis', e.subject]">{{ e.subject }}</a>: }
+                          @else if (e.kind === 'dataset') { <a class="mono" [routerLink]="['/kpi-engine/datasets', e.subject]">{{ e.subject }}</a>: }
+                          @else { <span class="mono">{{ e.subject }}</span>: }
+                        }
+                        @if (e.kind === 'source' && switched(e.summary); as sw) {
+                          Switched the calculation source from <span class="chip">{{ sw.from }}</span> to <span class="chip good">{{ sw.to }}</span>{{ sw.rest }}
+                        } @else { {{ e.summary }} }
+                        @if (e.details.length) {
+                          <details><summary>{{ e.details.length }} {{ e.details.length === 1 ? 'item' : 'items' }}</summary>
+                            <ul>@for (d of e.details; track $index) { <li>{{ d }}</li> }</ul></details>
+                        }</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              @if (log().length > LOG_PAGE) {
+                <button class="btn ghost" style="margin-top:8px" type="button" (click)="allLog.set(!allLog())">{{ allLog() ? 'Show fewer' : 'Show all ' + log().length }}</button>
+              }
+            }
+          </section>
         }
       </v-state>
     </v-page>`,
@@ -1203,6 +1285,18 @@ const SOURCE_TEXT: Record<CalculationSource, { title: string; text: string }> = 
     .card + .card { margin-top: 14px; }
     .flagnote { background: var(--surface-2); }
     .flagnote ul { margin: 6px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: var(--text-2); display: grid; gap: 2px; }
+    .setup-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-top: 12px; }
+    label.btn { cursor: pointer; }
+    label.btn.disabled { opacity: .6; cursor: progress; }
+    .plan { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+    .plan-head { margin: 0 0 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+    table.log { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    .log td, .log th { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .log th { color: var(--text-3); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
+    .log details { margin-top: 4px; color: var(--text-2); }
+    .log ul { margin: 4px 0 0; padding-left: 18px; }
+    .mono { font-family: ui-monospace, monospace; }
+    .nowrap { white-space: nowrap; }
     @media (max-width: 900px) { .srcs { grid-template-columns: 1fr; } }`,
 })
 export class KpiEngineConfigPage {
@@ -1210,7 +1304,19 @@ export class KpiEngineConfigPage {
   private ask = inject(Confirm);
   private source = inject(EngineSource);
   readonly SOURCE_TEXT = SOURCE_TEXT;
+  readonly KIND_LABELS = KIND_LABELS;
+  readonly API = API;
+  readonly LOG_PAGE = 15;
+  /** Importing a setup file (exported as JSON by GET kpi/engine-config/export) is hidden for now; the API still offers it. */
+  readonly SHOW_IMPORT = false;
   readonly sources: CalculationSource[] = ['code', 'engine'];
+  changes = apiResource<EngineChange[]>(() => 'kpi/engine-config/changes', () => ({ take: 200 }));
+  log = computed(() => this.changes.value() ?? []);
+  allLog = signal(false);
+  shownLog = computed(() => this.allLog() ? this.log() : this.log().slice(0, this.LOG_PAGE));
+  importing = signal(false);
+  plan = signal<EngineImportResult | null>(null);
+  private planBody: unknown = null;
   about = false;
   res = apiResource<EngineConfig>(() => 'kpi/engine-config');
   saved = signal<EngineConfig | null>(null);
@@ -1249,7 +1355,51 @@ export class KpiEngineConfigPage {
       this.saved.set(await firstValueFrom(this.api.put<EngineConfig>('kpi/engine-config', { calculationSource: k })));
       this.source.set(this.saved()!);
       this.notice.set(`Saved: ${SOURCE_TEXT[k].title}. Every stored week was recalculated.`);
+      this.changes.reload();
     } catch (e) { this.error.set(toApiError(e).message); }
     finally { this.busy.set(false); }
   }
+
+  /** Read the chosen setup file and ask the server what importing it would change. */
+  async pick(ev: Event): Promise<void> {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    this.error.set(null); this.notice.set(null); this.plan.set(null);
+    let body: unknown;
+    try { body = JSON.parse(await f.text()); }
+    catch { this.error.set(`${f.name} is not a JSON file: choose a setup file exported from Engine settings.`); return; }
+    this.importing.set(true);
+    try {
+      this.plan.set(await firstValueFrom(this.api.post<EngineImportResult>(`kpi/engine-config/import?fileName=${encodeURIComponent(f.name)}`, body)));
+      this.planBody = body;
+    } catch (e) { this.error.set(toApiError(e).message); }
+    finally { this.importing.set(false); }
+  }
+
+  async applyImport(): Promise<void> {
+    const p = this.plan();
+    if (!p || !this.planBody) return;
+    this.importing.set(true); this.error.set(null); this.notice.set(null);
+    try {
+      const r = await firstValueFrom(this.api.post<EngineImportResult>(
+        `kpi/engine-config/import?apply=true&fileName=${encodeURIComponent(p.fileName ?? '')}`, this.planBody));
+      this.cancelImport();
+      const c = await firstValueFrom(this.api.get<EngineConfig>('kpi/engine-config'));
+      this.saved.set(c);
+      this.source.set(c);
+      this.changes.reload();
+      this.notice.set(`Imported ${r.changes.length} ${r.changes.length === 1 ? 'change' : 'changes'}${r.recalculated ? '. Every stored week was recalculated' : ''}. Run the parity check to compare the formulas with the built-in code.`);
+    } catch (e) { this.error.set(toApiError(e).message); }
+    finally { this.importing.set(false); }
+  }
+
+  /** A source switch's summary in its parts, so the previous and the new source can be shown as tags. */
+  switched(summary: string): { from: string; to: string; rest: string } | null {
+    const m = /^Switched the calculation source from (.+?) to (.+?)(;.*)?$/.exec(summary);
+    return m ? { from: m[1], to: m[2], rest: m[3] ?? '' } : null;
+  }
+
+  cancelImport(): void { this.plan.set(null); this.planBody = null; }
 }

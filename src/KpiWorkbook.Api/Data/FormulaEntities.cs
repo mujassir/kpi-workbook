@@ -147,6 +147,24 @@ public class KpiEngineSetting
     public DateTime UpdatedAt { get; set; }
 }
 
+/// <summary>
+/// One change to the KPI Engine that affects the KPI values: the calculation source switched, a formula or dataset published,
+/// parameters or a definition saved, or a setup file imported. The Engine settings page lists them, newest first.
+/// </summary>
+public class KpiEngineChange
+{
+    public Guid Id { get; set; }
+    public DateTime At { get; set; }
+    public string By { get; set; } = "";
+    /// <summary>source · formula · dataset · parameters · definition · import.</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>What changed: a KPI code, a dataset key, a file name; blank for the engine as a whole.</summary>
+    public string Subject { get; set; } = "";
+    public string Summary { get; set; } = "";
+    /// <summary>The lines behind the summary (a list of texts as JSON), e.g. each item an import changed.</summary>
+    public string? DetailsJson { get; set; }
+}
+
 /// <summary>The last parity check of a KPI: its published formula against the coded calculation on every stored week.</summary>
 public class KpiParityResult
 {

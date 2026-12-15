@@ -276,6 +276,19 @@ public static class Endpoints
         engine.MapGet("", (KpiFormulaService s, CancellationToken ct) => s.EngineConfigAsync(ct));
         engine.MapPut("", (EngineConfigEdit body, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
             s.SaveEngineConfigAsync(body, user.Identity!.Name!, ct));
+        engine.MapGet("/changes", (int? take, KpiFormulaService s, CancellationToken ct) => s.ChangesAsync(take ?? 100, ct));
+        // The engine's setup as a JSON file, and its import: apply=false only says what would change.
+        engine.MapGet("/export", async (ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+        {
+            var file = await s.ExportAsync(user.Identity!.Name!, ct);
+            var json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(file, new System.Text.Json.JsonSerializerOptions(KpiService.Json) { WriteIndented = true });
+            return Results.File(json, "application/json", $"KPI Engine setup {DateTime.Now:yyyy-MM-dd HHmm}.json");
+        });
+        engine.MapGet("/export/excel", async (ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            Results.File(await s.ExportExcelAsync(user.Identity!.Name!, ct), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"KPI Engine setup {DateTime.Now:yyyy-MM-dd HHmm}.xlsx"));
+        engine.MapPost("/import", (System.Text.Json.JsonElement body, string? fileName, bool? apply, ClaimsPrincipal user, KpiFormulaService s, CancellationToken ct) =>
+            s.ImportAsync(body, fileName, apply == true, user.Identity!.Name!, ct));
 
         kpi.MapPost("/settings/import/preview", async (HttpRequest req, KpiService s, CancellationToken ct) =>
         {

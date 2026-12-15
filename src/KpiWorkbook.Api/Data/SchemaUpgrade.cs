@@ -105,6 +105,10 @@ public static class SchemaUpgrade
                 "Matches" INTEGER NOT NULL, "MismatchesJson" TEXT NULL);
             CREATE TABLE IF NOT EXISTS "KpiEngineSettings" (
                 "Key" TEXT NOT NULL CONSTRAINT "PK_KpiEngineSettings" PRIMARY KEY, "Value" TEXT NOT NULL, "UpdatedBy" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS "KpiEngineChanges" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_KpiEngineChanges" PRIMARY KEY, "At" TEXT NOT NULL, "By" TEXT NOT NULL, "Kind" TEXT NOT NULL,
+                "Subject" TEXT NOT NULL, "Summary" TEXT NOT NULL, "DetailsJson" TEXT NULL);
+            CREATE INDEX IF NOT EXISTS "IX_KpiEngineChanges_At" ON "KpiEngineChanges" ("At");
             """, ct);
 
         // KpiDefinitions had an "Enabled" flag (dropped: nothing used it). The definitions only the seed wrote are removed with it, so the seed
