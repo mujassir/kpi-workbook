@@ -15,7 +15,8 @@ public sealed record DashboardList(string Key, string? Title, string Width);
 /// <summary>A page's KPI sections and list widgets.</summary>
 public sealed record DashboardLayoutJson(List<DashboardSection> Sections, List<DashboardList> Lists);
 /// <summary>The page editor's save: the page title, its sections and its list widgets.</summary>
-public sealed record DashboardPageLayoutEdit(string Title, List<DashboardSection> Sections, List<DashboardList> Lists);
+/// <summary>The page editor's save. Purpose is the subtitle under the title; null keeps it as it is.</summary>
+public sealed record DashboardPageLayoutEdit(string Title, List<DashboardSection> Sections, List<DashboardList> Lists, string? Purpose = null);
 /// <summary>A custom dashboard (Seeded: a copy of one of the app's own pages, made on first start).</summary>
 public sealed record DashboardPageDto(string Key, string Label, string Title, string Purpose, string Icon, int SortOrder, string Status, bool Seeded,
     DashboardLayoutJson Layout, string CreatedBy, DateTime CreatedAt, string UpdatedBy, DateTime UpdatedAt);
@@ -34,7 +35,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
     public const int MaxTiles = 40;
 
     /// <summary>
-    /// The custom dashboards seeded once, as copies of the app's own dashboard pages (key = address under /custom, menu label,
+    /// The custom dashboards seeded once, as copies of the app's own dashboard pages (key = address under /dashboards, menu label,
     /// title, purpose, icon, KPI sections, list widgets). The app's own pages stay as they are.
     /// </summary>
     private static readonly SeedPage[] SeedPages =
@@ -178,7 +179,8 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         var key = (e.Key ?? "").Trim().ToLowerInvariant();
         if (!System.Text.RegularExpressions.Regex.IsMatch(key, "^[a-z0-9][a-z0-9-]{1,39}$"))
             throw AppError.Invalid("The address is 2 to 40 lowercase letters, digits or dashes, starting with a letter or digit.");
-        if (await db.KpiDashboardPages.AnyAsync(p => p.Key == key, ct)) throw AppError.Conflict($"There is already a custom dashboard at /custom/{key}.");
+        if (key == "trends") throw AppError.Conflict("/dashboards/trends is the Trends page: choose another address.");
+        if (await db.KpiDashboardPages.AnyAsync(p => p.Key == key, ct)) throw AppError.Conflict($"There is already a dashboard at /dashboards/{key}.");
         var now = DateTime.UtcNow;
         var row = new KpiDashboardPage
         {
@@ -187,7 +189,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         };
         Apply(row, e, user, now);
         db.KpiDashboardPages.Add(row);
-        Log(db, key, from is null ? $"Added the custom dashboard: {row.Label}" : $"Cloned {from.Label} ({from.Key}) as the custom dashboard: {row.Label}", user);
+        Log(db, key, from is null ? $"Added the dashboard: {row.Label}" : $"Cloned {from.Label} ({from.Key}) as the dashboard: {row.Label}", user);
         await db.SaveChangesAsync(ct);
         return ToDto(row);
     }
@@ -203,7 +205,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         if (before.Title != row.Title) changed.Add($"title: {before.Title} → {row.Title}");
         if (before.Purpose != row.Purpose) changed.Add("purpose");
         if (before.Icon != row.Icon) changed.Add($"icon: {before.Icon} → {row.Icon}");
-        if (changed.Count > 0) Log(db, row.Key, "Edited the custom dashboard: " + string.Join("; ", changed), user);
+        if (changed.Count > 0) Log(db, row.Key, "Edited the dashboard: " + string.Join("; ", changed), user);
         await db.SaveChangesAsync(ct);
         return ToDto(row);
     }
@@ -217,6 +219,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         var known = (await kpi.KpisAsync(ct)).ToDictionary(d => d.Code, d => d.Code, StringComparer.OrdinalIgnoreCase);
         var layout = Clean(new DashboardLayoutJson(e.Sections, e.Lists), known, warn: null);
         var title = Text(e.Title, MaxTitle, "The page title", required: true);
+        if (e.Purpose is not null) row.Purpose = Text(e.Purpose, MaxPurpose, "The subtitle", required: false);
         (row.Title, row.LayoutJson, row.UpdatedBy, row.UpdatedAt) = (title, Serialize(layout), user, DateTime.UtcNow);
         Log(db, row.Key, $"Saved the page layout: {title}", user, Describe(title, layout));
         await db.SaveChangesAsync(ct);
@@ -229,7 +232,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         var row = await PageAsync(key, ct);
         var seed = row.Seeded ? SeedPages.FirstOrDefault(p => p.Key == row.Key) : null;
         var layout = seed is null ? EmptyLayout : SeedLayout(seed, await kpi.KpisAsync(ct), null);
-        if (seed is not null) row.Title = seed.Title;
+        if (seed is not null) (row.Title, row.Purpose) = (seed.Title, seed.Purpose);
         (row.LayoutJson, row.UpdatedBy, row.UpdatedAt) = (Serialize(layout), user, DateTime.UtcNow);
         Log(db, row.Key, "Back to the default page layout", user, Describe(row.Title, layout));
         await db.SaveChangesAsync(ct);
@@ -245,7 +248,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         var status = retire ? Retired : Active;
         if (row.Status == status) return ToDto(row);
         (row.Status, row.UpdatedBy, row.UpdatedAt) = (status, user, DateTime.UtcNow);
-        Log(db, row.Key, retire ? $"Retired the custom dashboard: {row.Label}" : $"Brought back the custom dashboard: {row.Label}", user);
+        Log(db, row.Key, retire ? $"Retired the dashboard: {row.Label}" : $"Brought back the dashboard: {row.Label}", user);
         await db.SaveChangesAsync(ct);
         return ToDto(row);
     }
@@ -265,7 +268,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         }
         if (changed)
         {
-            Log(db, "", "Put the custom dashboards in order: " + string.Join(", ", keys), user);
+            Log(db, "", "Put the dashboards in order: " + string.Join(", ", keys), user);
             await db.SaveChangesAsync(ct);
         }
         return await ListPagesAsync(ct);
@@ -276,7 +279,7 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
     {
         var row = await PageAsync(key, ct);
         db.KpiDashboardPages.Remove(row);
-        Log(db, row.Key, $"Deleted the custom dashboard: {row.Label}", user);
+        Log(db, row.Key, $"Deleted the dashboard: {row.Label}", user);
         await db.SaveChangesAsync(ct);
     }
 

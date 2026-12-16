@@ -22,17 +22,6 @@ const GROUPS: NavGroup[] = [
     { path: '/group', label: 'Group overview', icon: 'hospital', need: 'group' },
     { path: '/dashboards/trends', label: 'Trends', icon: 'profitability' },
   ] },
-  { label: 'Hospital dashboards', items: [
-    { path: '/dashboards/overview', label: 'Overview', icon: 'dashboard' },
-    { path: '/dashboards/opd', label: 'OPD to OR', icon: 'op-dashboard' },
-    { path: '/dashboards/er', label: 'ER to surgery', icon: 'er-dashboard' },
-    { path: '/dashboards/booking', label: 'Booking', icon: 'calendar' },
-    { path: '/dashboards/intra-op', label: 'Intra-op', icon: 'periods' },
-    { path: '/dashboards/supporting', label: 'Supporting KPIs', icon: 'data-quality' },
-    { path: '/dashboards/cancellations', label: 'Cancellations', icon: 'list' },
-    { path: '/dashboards/rejections', label: 'Insurance rejections', icon: 'shield' },
-    { path: '/dashboards/above-target', label: 'Above-target cases', icon: 'info' },
-  ] },
   { label: 'Weekly data', items: [
     { path: '/weeks', label: 'Week history', icon: 'periods' },
     { path: '/weeks/new', label: 'Add week', icon: 'data-import', need: 'add' },
@@ -52,7 +41,7 @@ const GROUPS: NavGroup[] = [
     { path: '/settings/rules', label: 'Rejection mapping', icon: 'template', need: 'groupAdmin' },
     { path: '/settings/cancellation-rules', label: 'Cancellation mapping', icon: 'template', need: 'groupAdmin' },
     { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
-    { path: '/settings/custom-dashboards', label: 'Custom dashboards', icon: 'layers', need: 'groupAdmin' },
+    { path: '/settings/dashboards', label: 'Dashboards', icon: 'layers', need: 'groupAdmin' },
     { path: '/settings/import', label: 'Import Setting', icon: 'data-import', need: 'groupAdmin' },
     { path: '/settings/users', label: 'Users', icon: 'lock', need: 'groupAdmin' },
   ] },
@@ -283,17 +272,17 @@ export class Shell {
     }
   }
   private customDashboards = inject(CustomDashboards);
-  /** The menu, with the custom dashboards (those in use, in their order) under their own heading after the hospital dashboards. */
+  /** The menu, with the dashboards (those in use, in their order) under their own heading after the Group heading. */
   groups = computed(() => {
-    const custom: NavGroup = { label: 'Custom dashboards', items: this.customDashboards.active().map(p => ({ path: `/custom/${p.key}`, label: p.label, icon: p.icon })) };
-    const all = GROUPS.flatMap(g => (g.label === 'Hospital dashboards' && custom.items.length ? [g, custom] : [g]));
+    const custom: NavGroup = { label: 'Dashboards', items: this.customDashboards.active().map(p => ({ path: `/dashboards/${p.key}`, label: p.label, icon: p.icon })) };
+    const all = GROUPS.flatMap(g => (g.label === 'Group' && custom.items.length ? [g, custom] : [g]));
     return all.filter(g => this.allowed(g.need)).map(g => ({ ...g, items: g.items.filter(i => this.allowed(i.need)) }));
   });
   /** The hospital tabs: group users only, on the pages that show one hospital. */
   hospitalPicker = computed(() => {
     if (!this.auth.isGroup()) return false;
     const u = this.url();
-    return u.startsWith('/dashboards') || u.startsWith('/custom/') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new')
+    return u.startsWith('/dashboards') || u.startsWith('/data-checks') || u === '/weeks' || u.startsWith('/weeks?') || u.startsWith('/weeks/new')
       || u.startsWith('/settings/surgeons');
   });
   /** A hospital user sees their hospital's name in the header instead of tabs. */
@@ -302,7 +291,7 @@ export class Shell {
   usersScope = computed(() => this.url().startsWith('/settings/users'));
   usersOf = computed(() => { this.url(); return (this.router.parseUrl(this.router.url).queryParams['of'] as string | undefined) ?? 'group'; });
   chooseUsers(of: string): void { void this.router.navigate(['/settings/users'], { queryParams: { of: of === 'group' ? null : of } }); }
-  weekPicker = computed(() => { const u = this.url(); return (u.startsWith('/dashboards') && !u.startsWith('/dashboards/trends')) || u.startsWith('/custom/') || u.startsWith('/data-checks'); });
+  weekPicker = computed(() => { const u = this.url(); return (u.startsWith('/dashboards') && !u.startsWith('/dashboards/trends')) || u.startsWith('/data-checks'); });
   selected = computed(() => this.weeks.weeks.value()?.find(w => w.id === this.weeks.selectedId()) ?? null);
   weekQuery = computed(() => { const id = this.weeks.chosenId(); return id ? { week: id } : {}; });
   initials = computed(() => (this.auth.user()?.displayName ?? '?').split(' ').map(p => p[0]).slice(0, 2).join('').toUpperCase());

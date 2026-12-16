@@ -81,10 +81,15 @@ public sealed class CustomDashboardTests : IAsyncLifetime
         Assert.Single(p.Layout.Sections);
         await Assert.ThrowsAsync<AppError>(() => _boards.AddPageAsync(new DashboardPageEdit("theatre", "Again", "Again", null, null), "admin", default));
         await Assert.ThrowsAsync<AppError>(() => _boards.AddPageAsync(new DashboardPageEdit("Bad Key", "X", "X", null, null), "admin", default));
+        await Assert.ThrowsAsync<AppError>(() => _boards.AddPageAsync(new DashboardPageEdit("trends", "X", "X", null, null), "admin", default));
 
         p = await _boards.SaveLayoutAsync("theatre", new DashboardPageLayoutEdit("Theatre this week",
             [new("Volume", ["C1"]), new("", ["C2", "c3"])], [new("rooms", "Rooms", "full"), new("reasons", null, "half")]), "admin", default);
-        Assert.Equal("Theatre this week", p.Title);
+        Assert.Equal(("Theatre this week", "Rooms and cases."), (p.Title, p.Purpose));
+        p = await _boards.SaveLayoutAsync("theatre", new DashboardPageLayoutEdit("Theatre this week",
+            [new("Volume", ["C1"]), new("", ["C2", "c3"])], [new("rooms", "Rooms", "full"), new("reasons", null, "half")], "  Every room, every case. "), "admin", default);
+        Assert.Equal("Every room, every case.", p.Purpose);
+        await Assert.ThrowsAsync<AppError>(() => _boards.SaveLayoutAsync("theatre", new DashboardPageLayoutEdit("T", [], [], new string('x', 301)), "admin", default));
         Assert.Equal(["C2", "C3"], p.Layout.Sections[1].Codes);
         Assert.Equal(("rooms", "Rooms", "full"), (p.Layout.Lists[0].Key, p.Layout.Lists[0].Title, p.Layout.Lists[0].Width));
         await Assert.ThrowsAsync<AppError>(() => _boards.SaveLayoutAsync("theatre", new DashboardPageLayoutEdit("T", [new("", ["C1"]), new("", ["C1"])], []), "admin", default));
@@ -95,14 +100,14 @@ public sealed class CustomDashboardTests : IAsyncLifetime
         var order = (await _boards.ListPagesAsync(default)).Select(x => x.Key).Reverse().ToList();
         Assert.Equal("theatre", (await _boards.OrderAsync(new DashboardPageOrder(order), "admin", default))[0].Key);
         var copy = await _boards.ClonePageAsync("theatre", new DashboardPageEdit("theatre-2", "Theatre 2", "Theatre copy", null, null), "admin", default);
-        Assert.Equal(("periods", "Rooms and cases.", false), (copy.Icon, copy.Purpose, copy.Seeded));
+        Assert.Equal(("periods", "Every room, every case.", false), (copy.Icon, copy.Purpose, copy.Seeded));
         Assert.Equal(["C2", "C3"], copy.Layout.Sections[1].Codes);
         await _boards.DeletePageAsync("theatre", "admin", default);
         Assert.DoesNotContain(await _boards.ListPagesAsync(default), x => x.Key == "theatre");
 
         var log = await _s.ChangesAsync(50, default);
         Assert.Contains(log, c => c.Kind == "page" && c.Subject == "theatre" && c.Summary.StartsWith("Saved the page layout") && c.Details.Count == 4);
-        Assert.Contains(log, c => c.Kind == "page" && c.Summary.StartsWith("Deleted the custom dashboard"));
+        Assert.Contains(log, c => c.Kind == "page" && c.Summary.StartsWith("Deleted the dashboard"));
         Assert.Contains(log, c => c.Kind == "page" && c.Subject == "theatre-2" && c.Summary.StartsWith("Cloned Theatre"));
     }
 

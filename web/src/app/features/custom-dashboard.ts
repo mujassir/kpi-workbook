@@ -179,7 +179,7 @@ export class ListWidget {
 
 /** A section while editing: an id to track it by, as sections have no key of their own. */
 interface EditSection { id: number; title: string; codes: string[]; }
-interface Draft { title: string; sections: EditSection[]; lists: DashList[]; }
+interface Draft { title: string; purpose: string; sections: EditSection[]; lists: DashList[]; }
 
 const TILES_KEY = 'kpi.tileView';
 function readTiles(): 'tiles' | 'range' {
@@ -187,8 +187,8 @@ function readTiles(): 'tiles' | 'range' {
 }
 
 /**
- * A custom dashboard (/custom/:key) of the selected hospital and week: its KPI sections and list widgets. Group admins edit the
- * whole page in place: its title, its sections (header, order, KPI widgets, which move between sections) and its list widgets
+ * A dashboard (/dashboards/:key) of the selected hospital and week: its KPI sections and list widgets. Group admins edit the
+ * whole page in place: its title and subtitle, its sections (header, order, KPI widgets, which move between sections) and its list widgets
  * (order, title, half or full width), saved for every hospital.
  */
 @Component({
@@ -211,8 +211,8 @@ function readTiles(): 'tiles' | 'range' {
                [error]="pages.res.error() || store.weeks.error() || store.result.error()">
         @if (!page()) {
           <section class="card empty">
-            <h2>There is no custom dashboard at /custom/{{ key() }}</h2>
-            <p class="muted">It may have been deleted.@if (auth.isGroupAdmin()) { See <a routerLink="/settings/custom-dashboards">Settings → Custom dashboards</a>. }</p>
+            <h2>There is no dashboard at /dashboards/{{ key() }}</h2>
+            <p class="muted">It may have been deleted.@if (auth.isGroupAdmin()) { See <a routerLink="/settings/dashboards">Settings → Dashboards</a>. }</p>
           </section>
         } @else if (page()!.status === 'retired' && !auth.isGroupAdmin()) {
           <section class="card empty"><h2>{{ page()!.title }} is retired</h2><p class="muted">It is no longer in use.</p></section>
@@ -224,18 +224,25 @@ function readTiles(): 'tiles' | 'range' {
           </section>
         } @else if (store.result.value(); as r) {
           @if (page()!.status === 'retired') {
-            <p class="notice" role="status">This dashboard is retired: it is not in the menu. Bring it back in <a routerLink="/settings/custom-dashboards">Settings → Custom dashboards</a>.</p>
+            <p class="notice" role="status">This dashboard is retired: it is not in the menu. Bring it back in <a routerLink="/settings/dashboards">Settings → Dashboards</a>.</p>
           }
           @if (r.week.imported) {
             <p class="notice" role="status">{{ r.week.title }} was imported from {{ r.week.importedFrom }}: only its KPI values, no breakdowns or lists.
               <a [routerLink]="['/weeks', r.week.id]">Week details</a></p>
+          }
+          @if (hasC13() && !r.intraOp.sessionsSet) {
+            <p class="notice" role="status">OR utilisation (C13) needs the hospital's weekly hour capacity.
+              @if (auth.isAdmin()) { <a routerLink="/settings/hospitals">Set them in Settings → Hospitals</a>. } @else { Ask an administrator to set them. }</p>
           }
           @if (editing()) {
             <section class="card title-edit">
               <label class="field">Page title
                 <input [ngModel]="draft()!.title" (ngModelChange)="setTitle($event)" maxlength="80" autocomplete="off" [class.bad]="!draft()!.title.trim()" />
               </label>
-              <p class="faint">The menu label, purpose and icon are set in <a routerLink="/settings/custom-dashboards">Settings → Custom dashboards</a>.</p>
+              <label class="field">Subtitle
+                <input [ngModel]="draft()!.purpose" (ngModelChange)="setPurpose($event)" maxlength="300" autocomplete="off" placeholder="The line under the title (optional)" />
+              </label>
+              <p class="faint">The menu label and icon are set in <a routerLink="/settings/dashboards">Settings → Dashboards</a>.</p>
             </section>
           }
 
@@ -300,8 +307,7 @@ function readTiles(): 'tiles' | 'range' {
 
           @if (editing()) {
             <div class="arrange-bar" role="region" aria-label="Edit page">
-              <span><strong>Editing this page</strong> <span class="faint">for every hospital. Drag a widget onto another's place (KPI widgets also into another section), or use its arrows.
-                Last edited by {{ page()!.updatedBy }}, {{ when(page()!.updatedAt) }}.</span></span>
+              <span><strong>Editing this page</strong> <span class="faint">for every hospital. Last edited by {{ page()!.updatedBy }}, {{ when(page()!.updatedAt) }}.</span></span>
               <span class="sp"></span>
               @if (error()) { <span class="bad" role="alert">{{ error() }}</span> }
               <button class="btn ghost" type="button" (click)="resetPage()" [disabled]="busy()">Default widgets</button>
@@ -335,6 +341,7 @@ function readTiles(): 'tiles' | 'range' {
     .tiles + .tiles, .tiles + .sec-edit, .tiles + .sec { margin-top: 16px; }
     .title-edit { margin-bottom: 16px; }
     .title-edit .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; max-width: 560px; }
+    .title-edit .field + .field { margin-top: 12px; }
     .title-edit input { font-size: 16px; }
     .title-edit p { margin: 8px 0 0; font-size: 12.5px; }
     input.bad { border-color: var(--bad); }
@@ -396,11 +403,11 @@ export class CustomDashboardPage {
 
   page = computed(() => this.pages.page(this.key()));
   heading = computed(() => {
-    const t = (this.editing() ? this.draft()?.title.trim() : null) || this.page()?.title || 'Custom dashboard';
+    const t = (this.editing() ? this.draft()?.title.trim() : null) || this.page()?.title || 'Dashboard';
     const h = this.hospitals.current()?.name;
     return h ? `${h} · ${t}` : t;
   });
-  purpose = computed(() => this.page()?.purpose ?? '');
+  purpose = computed(() => (this.editing() ? this.draft()?.purpose.trim() : this.page()?.purpose) ?? '');
   private cmpMap = computed(() => new Map((this.store.comparison.value()?.kpis ?? []).map(x => [x.code, x])));
   c = (code: string): KpiCompare | null => this.cmpMap().get(code) ?? null;
 
@@ -413,15 +420,18 @@ export class CustomDashboardPage {
   busy = signal(false);
   error = signal<string | null>(null);
   private nextId = 1;
-  private toDraft(title: string, l: DashLayout): Draft {
-    return { title, sections: l.sections.map(s => ({ id: this.nextId++, title: s.title ?? '', codes: [...s.codes] })), lists: l.lists.map(x => ({ ...x })) };
+  private toDraft(title: string, purpose: string, l: DashLayout): Draft {
+    return { title, purpose, sections: l.sections.map(s => ({ id: this.nextId++, title: s.title ?? '', codes: [...s.codes] })), lists: l.lists.map(x => ({ ...x })) };
   }
   /** The saved page as a draft, so the view and the editor read the same shape (ids stay stable while the layout is unchanged). */
-  private shownDraft = computed(() => { const p = this.page(); return p ? this.toDraft(p.title, p.layout) : null; });
+  private shownDraft = computed(() => { const p = this.page(); return p ? this.toDraft(p.title, p.purpose ?? '', p.layout) : null; });
   private current = computed(() => (this.editing() ? this.draft() : this.shownDraft()));
   sections = computed(() => this.current()?.sections ?? []);
   lists = computed(() => this.current()?.lists ?? []);
-  hasKpis = computed(() => this.sections().some(s => s.codes.length) || this.editing());
+  /** OR utilisation is on the page (it needs the hospital's weekly hour capacity). */
+  hasC13 = computed(() => this.sections().some(s => s.codes.some(c => c.toUpperCase() === 'C13')));
+  /** The Tiles / Range switch: only when a KPI widget is on the page (as edited, while editing). */
+  hasKpis = computed(() => this.sections().some(s => s.codes.length));
   takenOutside = (id: number) => this.sections().filter(s => s.id !== id).flatMap(s => s.codes);
 
   constructor() {
@@ -435,13 +445,14 @@ export class CustomDashboardPage {
   dirty = computed(() => {
     const d = this.draft(), p = this.page();
     if (!this.editing() || !d || !p) return false;
-    return d.title.trim() !== p.title || JSON.stringify(this.layoutOf(d)) !== JSON.stringify(this.layoutOf(this.toDraft(p.title, p.layout)));
+    return d.title.trim() !== p.title || d.purpose.trim() !== (p.purpose ?? '')
+      || JSON.stringify(this.layoutOf(d)) !== JSON.stringify(this.layoutOf(this.toDraft(p.title, p.purpose ?? '', p.layout)));
   });
 
   startEdit(): void {
     const p = this.page();
     if (!p) return;
-    this.draft.set(this.toDraft(p.title, p.layout));
+    this.draft.set(this.toDraft(p.title, p.purpose ?? '', p.layout));
     this.error.set(null);
     this.editing.set(true);
   }
@@ -454,7 +465,7 @@ export class CustomDashboardPage {
     if (!d) return;
     this.busy.set(true); this.error.set(null);
     try {
-      await this.pages.saveLayout(this.key(), d.title.trim(), this.layoutOf(d));
+      await this.pages.saveLayout(this.key(), d.title.trim(), d.purpose.trim(), this.layoutOf(d));
       this.editing.set(false); this.draft.set(null);
     } catch (e) { this.error.set(toApiError(e).message); }
     finally { this.busy.set(false); }
@@ -463,7 +474,7 @@ export class CustomDashboardPage {
   async resetPage(): Promise<void> {
     const p = this.page();
     if (!p) return;
-    const what = p.seeded ? 'its title, sections, KPI and list widgets as the app\'s own page shows them' : 'one empty section and no list widget';
+    const what = p.seeded ? 'its first title, subtitle, sections, KPI and list widgets' : 'one empty section and no list widget';
     if (!await this.ask.ask({ title: 'Back to the default widgets?', ok: 'Use the default widgets', danger: true,
       message: `${p.title} goes back to ${what}, for every hospital. Any change not saved is lost.` })) return;
     this.busy.set(true); this.error.set(null);
@@ -481,6 +492,7 @@ export class CustomDashboardPage {
 
   private edit(f: (d: Draft) => Draft): void { this.draft.update(d => (d ? f(d) : d)); }
   setTitle(t: string): void { this.edit(d => ({ ...d, title: t })); }
+  setPurpose(t: string): void { this.edit(d => ({ ...d, purpose: t })); }
 
   // ── Sections ──
   setCodes(id: number, codes: string[]): void { this.edit(d => ({ ...d, sections: d.sections.map(s => (s.id === id ? { ...s, codes } : s)) })); }

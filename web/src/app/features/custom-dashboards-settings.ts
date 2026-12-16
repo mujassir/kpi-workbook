@@ -15,7 +15,7 @@ interface Form { mode: FormMode; from: CustomDashboard | null; key: string; labe
 const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
 /**
- * Settings → Custom dashboards (group admins): every custom dashboard, in menu order. Add one, clone one, edit its menu label,
+ * Settings → Dashboards (group admins): every dashboard, in menu order. Add one, clone one, edit its menu label,
  * title, purpose and icon, retire it (out of the menu, kept) or bring it back, delete it, and put them in order. The layout of a
  * page (its sections and widgets) is edited on the page itself, with Edit page.
  */
@@ -23,7 +23,7 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
   selector: 'v-custom-dashboards-settings',
   imports: [FormsModule, RouterLink, Icon, ...UI],
   template: `
-    <v-page title="Custom dashboards" purpose="The dashboards under Custom dashboards in the menu, for every hospital. The app's own dashboards stay as they are.">
+    <v-page title="Dashboards" purpose="The dashboards under Dashboards in the menu, for every hospital.">
       <ng-container actions><button class="btn primary" type="button" (click)="open('add', null)">Add a dashboard</button></ng-container>
       @if (error()) { <p class="notice bad" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="notice good" role="status">{{ notice() }}</p> }
@@ -43,11 +43,11 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
                       <button type="button" class="icon" (click)="move(i, 1)" [disabled]="last || busy()" [attr.aria-label]="'Move ' + p.label + ' down'">↓</button>
                     </td>
                     <td>
-                      <div class="nm"><v-icon [name]="p.icon" [size]="16" /> <a [routerLink]="['/custom', p.key]">{{ p.label }}</a>
-                        @if (p.seeded) { <span class="chip" title="A copy of one of the app's own dashboards, made on first start">copy of the app's page</span> }</div>
+                      <div class="nm"><v-icon [name]="p.icon" [size]="16" /> <a [routerLink]="['/dashboards', p.key]">{{ p.label }}</a>
+                        @if (p.seeded) { <span class="chip" title="One of the app's own dashboards: Default widgets on its page brings back how it first was">built in</span> }</div>
                       <div class="faint sub">{{ p.title }}@if (p.purpose) { · {{ p.purpose }} }</div>
                     </td>
-                    <td><code>/custom/{{ p.key }}</code></td>
+                    <td><code>/dashboards/{{ p.key }}</code></td>
                     <td class="n" [title]="sectionsText(p)">{{ kpiCount(p) }} KPI · {{ p.layout.lists.length }} list</td>
                     <td><span class="chip st" [class.on]="p.status === 'active'">{{ p.status === 'active' ? 'In the menu' : 'Retired' }}</span></td>
                     <td class="faint nowrap">{{ when(p.updatedAt) }}<br />by {{ p.updatedBy }}</td>
@@ -60,7 +60,7 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
                     </td>
                   </tr>
                 } @empty {
-                  <tr><td colspan="7" class="faint">No custom dashboard. Add one with Add a dashboard.</td></tr>
+                  <tr><td colspan="7" class="faint">No dashboard. Add one with Add a dashboard.</td></tr>
                 }
               </tbody>
             </table>
@@ -80,7 +80,7 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
               <label class="field">Page title <input name="title" [ngModel]="f.title" (ngModelChange)="patch({ title: $event })" maxlength="80" required autocomplete="off" /></label>
               @if (f.mode !== 'edit') {
                 <label class="field">Address
-                  <span class="addr"><span class="faint">/custom/</span><input name="key" [ngModel]="f.key" (ngModelChange)="patch({ key: $event }); keyTouched = true" maxlength="40" required
+                  <span class="addr"><span class="faint">/dashboards/</span><input name="key" [ngModel]="f.key" (ngModelChange)="patch({ key: $event }); keyTouched = true" maxlength="40" required
                     autocomplete="off" spellcheck="false" [class.bad]="keyProblem()" /></span>
                   <span class="hint" [class.bad]="keyProblem()">{{ keyProblem() ?? 'Lowercase letters, digits and dashes. It cannot change later.' }}</span>
                 </label>
@@ -171,7 +171,7 @@ export class CustomDashboardsSettingsPage {
     void this.act('The menu order is saved.', () => this.pages.order(keys));
   }
   async retire(p: CustomDashboard): Promise<void> {
-    if (!await this.ask.ask({ title: `Retire ${p.label}?`, ok: 'Retire', message: `${p.label} leaves the Custom dashboards menu for every user. It is kept: bring it back here at any time.` })) return;
+    if (!await this.ask.ask({ title: `Retire ${p.label}?`, ok: 'Retire', message: `${p.label} leaves the Dashboards menu for every user. It is kept: bring it back here at any time.` })) return;
     await this.act(`${p.label} is retired.`, () => this.pages.retire(p.key));
   }
   restore(p: CustomDashboard): void { void this.act(`${p.label} is back in the menu.`, () => this.pages.restore(p.key)); }
@@ -215,7 +215,8 @@ export class CustomDashboardsSettingsPage {
     const f = this.form();
     if (!f || f.mode === 'edit' || !f.key) return null;
     if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(f.key)) return '2 to 40 lowercase letters, digits or dashes, starting with a letter or digit.';
-    if (this.rows().some(p => p.key === f.key)) return `There is already a dashboard at /custom/${f.key}.`;
+    if (f.key === 'trends') return '/dashboards/trends is the Trends page: choose another address.';
+    if (this.rows().some(p => p.key === f.key)) return `There is already a dashboard at /dashboards/${f.key}.`;
     return null;
   });
   async submit(): Promise<void> {

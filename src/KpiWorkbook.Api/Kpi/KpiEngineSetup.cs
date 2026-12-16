@@ -276,14 +276,14 @@ public sealed partial class KpiFormulaService
                 var key = fp?.Key?.Trim().ToLowerInvariant() ?? "";
                 if (fp is null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[a-z0-9][a-z0-9-]{1,39}$") || string.IsNullOrWhiteSpace(fp.Label) || string.IsNullOrWhiteSpace(fp.Title)
                     || fp.Label.Trim().Length > KpiDashboards.MaxLabel || fp.Title.Trim().Length > KpiDashboards.MaxTitle || (fp.Purpose?.Trim().Length ?? 0) > KpiDashboards.MaxPurpose)
-                { warnings.Add($"Custom dashboard {fp?.Key}: not a custom dashboard: left out."); continue; }
-                var layout = KpiDashboards.Clean(fp.Layout ?? new([], []), known, w => warnings.Add($"Custom dashboard {key}: {w}"));
+                { warnings.Add($"Dashboard {fp?.Key}: not a dashboard: left out."); continue; }
+                var layout = KpiDashboards.Clean(fp.Layout ?? new([], []), known, w => warnings.Add($"Dashboard {key}: {w}"));
                 var json = KpiDashboards.Serialize(layout);
                 var icon = KpiDashboards.Icons.Contains(fp.Icon) ? fp.Icon : "dashboard";
                 var status = fp.Status == KpiDashboards.Retired ? KpiDashboards.Retired : KpiDashboards.Active;
                 var page = fp with { Key = key, Label = fp.Label.Trim(), Title = fp.Title.Trim(), Purpose = fp.Purpose?.Trim() ?? "", Icon = icon, Status = status, Layout = layout };
                 var mine = pageRows.FirstOrDefault(r => r.Key == key);
-                if (mine is null) { newPages.Add((page, json)); changes.Add(new EngineImportChange("page", key, $"Add the custom dashboard {page.Label}")); continue; }
+                if (mine is null) { newPages.Add((page, json)); changes.Add(new EngineImportChange("page", key, $"Add the dashboard {page.Label}")); continue; }
                 var what = new List<string>();
                 if (mine.Label != page.Label) what.Add("menu label");
                 if (mine.Title != page.Title) what.Add("title");

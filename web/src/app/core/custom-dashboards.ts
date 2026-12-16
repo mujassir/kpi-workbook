@@ -57,8 +57,8 @@ export class CustomDashboards {
   add(e: CustomDashboardEdit) { return this.run(firstValueFrom(this.api.post<CustomDashboard>('kpi/dashboards/pages', e))); }
   clone(from: string, e: CustomDashboardEdit) { return this.run(firstValueFrom(this.api.post<CustomDashboard>(`kpi/dashboards/pages/${from}/clone`, e))); }
   edit(key: string, e: CustomDashboardEdit) { return this.run(firstValueFrom(this.api.put<CustomDashboard>(`kpi/dashboards/pages/${key}`, e))); }
-  saveLayout(key: string, title: string, layout: DashLayout) {
-    return this.run(firstValueFrom(this.api.put<CustomDashboard>(`kpi/dashboards/pages/${key}/layout`, { title, ...layout })));
+  saveLayout(key: string, title: string, purpose: string, layout: DashLayout) {
+    return this.run(firstValueFrom(this.api.put<CustomDashboard>(`kpi/dashboards/pages/${key}/layout`, { title, purpose, ...layout })));
   }
   resetLayout(key: string) { return this.run(firstValueFrom(this.api.delete<CustomDashboard>(`kpi/dashboards/pages/${key}/layout`))); }
   retire(key: string) { return this.run(firstValueFrom(this.api.post<CustomDashboard>(`kpi/dashboards/pages/${key}/retire`, {}))); }

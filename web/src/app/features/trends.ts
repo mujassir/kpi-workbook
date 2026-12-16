@@ -110,7 +110,7 @@ const DEFAULT_TITLE = 'Trends';
       </v-state>
       @if (editing()) {
         <div class="arrange-bar" role="region" aria-label="Edit page">
-          <span><strong>Editing the Trends page</strong> <span class="faint">for every hospital. Drag a chart onto another's place, or use its arrows. {{ note() }}</span></span>
+          <span><strong>Editing the Trends page</strong> <span class="faint">for every hospital. {{ note() }}</span></span>
           <span class="sp"></span>
           @if (error()) { <span class="bad" role="alert">{{ error() }}</span> }
           <button class="btn ghost" type="button" (click)="resetPage()" [disabled]="busy()">Default widgets</button>

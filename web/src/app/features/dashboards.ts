@@ -227,8 +227,7 @@ function readGroupShow(): GroupShow {
           }
           @if (editing()) {
             <div class="arrange-bar" role="region" aria-label="Edit KPI widgets">
-              <span><strong>Editing this page's KPI widgets</strong> <span class="faint">for every hospital. Drag a widget onto another's place, or use its arrows.
-                {{ layoutNote() }}</span></span>
+              <span><strong>Editing this page's KPI widgets</strong> <span class="faint">for every hospital. {{ layoutNote() }}</span></span>
               <span class="sp"></span>
               @if (layoutError()) { <span class="bad" role="alert">{{ layoutError() }}</span> }
               <button class="btn ghost" type="button" (click)="resetTiles(r)" [disabled]="layoutBusy()">Default widgets</button>

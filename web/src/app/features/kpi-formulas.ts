@@ -1290,7 +1290,7 @@ const KIND_LABELS: Record<string, string> = {
                       <td>@if (e.subject) {
                           @if (e.kind === 'formula' || e.kind === 'definition' || e.kind === 'kpi') { <a class="mono" [routerLink]="['/kpi-engine/kpis', e.subject]">{{ e.subject }}</a>: } @else if (e.kind === 'group') { <a routerLink="/kpi-engine/groups">{{ e.subject || 'Groups' }}</a>: }
                           @else if (e.kind === 'trends') { <a routerLink="/dashboards/trends">Trends</a>: }
-                          @else if (e.kind === 'page' && e.subject) { <a class="mono" [routerLink]="['/custom', e.subject]">{{ e.subject }}</a>: }
+                          @else if (e.kind === 'page' && e.subject) { <a class="mono" [routerLink]="['/dashboards', e.subject]">{{ e.subject }}</a>: }
                           @else if (e.kind === 'dataset') { <a class="mono" [routerLink]="['/kpi-engine/datasets', e.subject]">{{ e.subject }}</a>: }
                           @else { <span class="mono">{{ e.subject }}</span>: }
                         }

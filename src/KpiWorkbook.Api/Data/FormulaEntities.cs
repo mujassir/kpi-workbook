@@ -196,7 +196,7 @@ public class KpiDashboardLayout
 /// </summary>
 public class KpiDashboardPage
 {
-    /// <summary>The page's address: /custom/{Key}.</summary>
+    /// <summary>The page's address: /dashboards/{Key}.</summary>
     public string Key { get; set; } = "";
     /// <summary>Its name in the menu.</summary>
     public string Label { get; set; } = "";
