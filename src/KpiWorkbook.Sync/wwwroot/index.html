@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HIS sync · status</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="top">
+  <h1>HIS sync</h1>
+  <nav><a href="/" class="on">Status</a><a href="/errors" id="errorsLink">Exceptions</a></nav>
+  <span class="meta" id="updated">Loading…</span>
+</header>
+<main>
+  <div id="banner"></div>
+
+  <section class="card">
+    <h2>Summary <small id="workerLine"></small></h2>
+    <div class="stats" id="stats"></div>
+    <div style="margin-top:10px">
+      <div class="row"><b id="backfillText">Backfill</b><span class="note" id="windowText"></span></div>
+      <div class="bar"><i id="backfillBar" style="width:0"></i></div>
+    </div>
+    <p class="note" id="nextRuns"></p>
+  </section>
+
+  <div class="two">
+    <section class="card"><h2>In progress <small id="runningCount"></small></h2><div id="running"></div></section>
+    <section class="card"><h2>Queue <small id="queueCount"></small></h2><div id="queue"></div></section>
+  </div>
+
+  <section class="card">
+    <h2>Hospitals × reports <small>weeks pulled out of the backfill range · click a cell for its weeks</small></h2>
+    <div class="scroll" style="max-height:none"><table class="grid" id="grid"></table></div>
+  </section>
+
+  <section class="card" id="drillCard" hidden>
+    <h2 id="drillTitle">Weeks</h2>
+    <div class="scroll"><table id="drill"></table></div>
+  </section>
+
+  <div class="two">
+    <section class="card">
+      <h2>Recent jobs</h2>
+      <div class="row" style="margin-bottom:8px">
+        <select id="fHospital"><option value="">All hospitals</option></select>
+        <select id="fSource"><option value="">All reports</option></select>
+        <select id="fStatus"><option value="">Finished</option><option>Done</option><option>Failed</option><option>Cancelled</option></select>
+      </div>
+      <div class="scroll"><table id="recent"></table></div>
+    </section>
+    <section class="card"><h2>Errors <small>weeks whose last pull failed</small></h2><div class="scroll"><table id="failing"></table></div></section>
+  </div>
+
+  <div class="two">
+    <section class="card">
+      <h2>Current settings <small>view only</small></h2>
+      <p class="note">Change these in the KPI app: Settings → HIS sync.</p>
+      <div id="settings"></div>
+    </section>
+    <section class="card"><h2>Requests from the KPI app</h2><div class="scroll"><table id="requests"></table></div></section>
+  </div>
+</main>
+<script>
+const LABEL = { admissions: 'Admissions', approvals: 'Approval Desk', cancellations: 'Cancellations', ssi: 'SSI' };
+const KINDS = Object.keys(LABEL);
+let selected = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t = d => d ? new Date(d.endsWith?.('Z') || /[+-]\d\d:\d\d$/.test(d) ? d : d + 'Z') : null;
+const fmt = d => { const x = t(d); return x ? x.toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; };
+const ago = d => { const x = t(d); if (!x) return '—'; const s = Math.round((Date.now() - x) / 1000);
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+const day = d => d ? d.slice(0, 10) : '—';
+const week = d => { if (!d) return '—'; const s = new Date(d.slice(0, 10) + 'T00:00:00'), e = new Date(s); e.setDate(s.getDate() + 6);
+  const o = { day: '2-digit', month: 'short' }; return `${s.toLocaleDateString(undefined, o)} – ${e.toLocaleDateString(undefined, o)} ${e.getFullYear()}`; };
+const dur = ms => ms == null ? '—' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+const badge = (cls, text) => `<span class="badge ${cls}">${esc(text)}</span>`;
+const statusCls = s => ({ Done: 'green', Failed: 'red', Running: 'blue', Queued: 'grey', Cancelled: 'grey' }[s] || 'grey');
+const get = async url => { const r = await fetch(url, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
+const empty = text => `<div class="empty">${esc(text)}</div>`;
+
+function table(el, head, rows) {
+  el.innerHTML = rows.length ? `<thead><tr>${head.map(h => `<th class="${h.startsWith('#') ? 'num' : ''}">${esc(h.replace(/^#/, ''))}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`
+    : `<tbody><tr><td class="empty">Nothing here.</td></tr></tbody>`;
+}
+
+function renderOverview(o) {
+  const w = o.worker, m = o.mode;
+  const state = w.offline ? 'Offline' : m.effectiveMode;
+  const cls = w.offline ? 'red' : m.effectiveMode === 'Running' ? 'green' : 'amber';
+  $('workerLine').innerHTML = `${badge(cls, state)} &nbsp;heartbeat ${ago(w.lastTickAt)} · up since ${fmt(w.startedAt)}${w.machine ? ' · ' + esc(w.machine) : ''}${w.appVersion ? ' · v' + esc(w.appVersion) : ''}`;
+  let banner = '';
+  if (w.offline) banner = `<div class="banner red">The sync service has no heartbeat since ${fmt(w.lastTickAt)}: it is stopped, or cannot reach its database.</div>`;
+  else if (m.effectiveMode !== 'Running')
+    banner = `<div class="banner amber">Sync ${esc(m.effectiveMode.toLowerCase())} by ${esc(m.changedBy || '—')} at ${fmt(m.changedAt)}${m.reason ? ': ' + esc(m.reason) : ''}.${m.pausedUntil ? ' Resumes ' + fmt(m.pausedUntil) + '.' : ''} Resume it in the KPI app.</div>`;
+  if (w.directoryError) banner += `<div class="banner red" style="margin-top:8px">Hospital list: ${esc(w.directoryError)}</div>`;
+  if (!o.hospitals.length) banner += `<div class="banner amber" style="margin-top:8px">No hospitals to sync yet: add them in the KPI app (Settings → HIS sync → Settings).</div>`;
+  $('banner').innerHTML = banner;
+  const c = o.counts;
+  $('stats').innerHTML = [
+    ['Running', c.running], ['Queued', c.queued], ['Failed (24 h)', c.failed24h], ['Done (24 h)', c.done24h],
+    ['Exceptions (24 h)', c.exceptions24h ?? '—'], ['Hospitals', o.hospitals.length],
+    ['Hospital list read', ago(w.lastDirectoryRefreshAt)],
+  ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+  const pct = w.backfillTotal ? Math.round(100 * w.backfillDone / w.backfillTotal) : 0;
+  $('backfillText').textContent = `Backfill ${w.backfillDone} / ${w.backfillTotal} weeks (${pct}%)`;
+  $('backfillBar').style.width = pct + '%';
+  const ctl = o.control;
+  const win = ctl.backfillFromHour == null ? 'any time' : `${String(ctl.backfillFromHour).padStart(2, '0')}:00–${String(ctl.backfillToHour).padStart(2, '0')}:00`;
+  $('windowText').textContent = `· backfill window ${win}, ${w.backfillWindowOpen ? 'open now' : 'closed now'}`;
+  $('nextRuns').textContent = `Next current-week pull: ${fmt(w.nextCurrentWeekRun)} · next recent-weeks run: ${fmt(w.nextRecentWeeksRun)}`
+    + (w.droppedLogEntries ? ` · ${w.droppedLogEntries} log entries could not be stored` : '');
+  $('errorsLink').textContent = c.exceptions24h == null ? 'Exceptions' : `Exceptions: ${c.exceptions24h} in 24 h`;
+  if (c.exceptions24h == null) $('errorsLink').hidden = true;
+
+  const grid = $('grid');
+  if (!o.hospitals.length) { grid.innerHTML = `<tbody><tr><td class="empty">No hospitals to sync yet.</td></tr></tbody>`; }
+  else {
+    grid.innerHTML = `<thead><tr><th>Hospital</th>${KINDS.map(k => `<th>${LABEL[k]}</th>`).join('')}</tr></thead><tbody>${o.hospitals.map(h => {
+      const mode = !h.enabled ? badge('off', 'Turned off') : h.effectiveMode !== 'Running'
+        ? badge('grey', `Paused${h.changedBy ? ' by ' + h.changedBy : ''}${h.reason ? ': ' + h.reason : ''}${h.pausedUntil ? ', until ' + fmt(h.pausedUntil) : ''}`) : '';
+      return `<tr><td><b>${esc(h.hisName || h.hospital)}</b> <span class="note">${esc(h.hospital)} · ProjectId ${esc(h.projectId)}</span><br>${mode}
+        ${h.problems.length ? `<ul class="problems">${h.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}</td>${h.sources.map(s => {
+        const sel = selected && selected.h === h.hospital && selected.k === s.source ? ' sel' : '';
+        const text = !s.on ? 'Off' : `${s.done} / ${s.total}`;
+        return `<td class="cell${sel}" data-h="${esc(h.hospital)}" data-k="${s.source}">${badge(s.color, text)}
+          <div class="note">${s.running ? 'running · ' : ''}${s.queued ? s.queued + ' queued · ' : ''}${s.failed ? s.failed + ' failed · ' : ''}changed ${ago(s.lastChangedAt)}</div>
+          ${s.lastError ? `<div class="err">${esc(s.lastError)}</div>` : ''}</td>`; }).join('')}</tr>`; }).join('')}</tbody>`;
+    grid.querySelectorAll('td.cell').forEach(td => td.onclick = () => { selected = { h: td.dataset.h, k: td.dataset.k }; refreshDrill(); renderOverview(o); });
+  }
+  const hs = $('fHospital'), cur = hs.value;
+  hs.innerHTML = '<option value="">All hospitals</option>' + o.hospitals.map(h => `<option value="${esc(h.hospital)}">${esc(h.hisName || h.hospital)}</option>`).join('');
+  hs.value = cur;
+}
+
+async function refreshDrill() {
+  if (!selected) return;
+  $('drillCard').hidden = false;
+  $('drillTitle').innerHTML = `${esc(selected.h)} · ${LABEL[selected.k]} <small>the last 52 weeks</small>`;
+  const rows = await get(`/api/sync/hospitals/${encodeURIComponent(selected.h)}/weeks?source=${selected.k}&weeks=52`);
+  table($('drill'), ['Week', 'Status', '#Rows', 'Last checked', 'Last changed', 'Error'], rows.map(r => {
+    const c = r.sources[0];
+    const st = c.job || c.status || 'Not pulled';
+    return `<tr><td>${week(r.weekStart)}</td><td>${badge(statusCls(st), st)}${c.attempts ? ` <span class="note">${c.attempts} failed in a row, retry ${fmt(c.nextRetryAt)}</span>` : ''}</td>
+      <td class="num">${c.status ? c.rowCount : '—'}</td><td>${fmt(c.lastCheckedAt)}</td><td>${fmt(c.lastChangedAt)}</td><td class="err">${esc(c.error || '')}</td></tr>`;
+  }));
+}
+
+function jobRow(j, cols) {
+  const m = {
+    week: `<td>${week(j.weekStart)}</td>`, hospital: `<td>${esc(j.hospital)}</td>`, report: `<td>${LABEL[j.source] || esc(j.source)}</td>`,
+    trigger: `<td>${esc(j.trigger)}</td>`, started: `<td>${fmt(j.startedAt)}</td>`, elapsed: `<td class="num">${dur(Date.now() - t(j.startedAt))}</td>`,
+    queued: `<td>${fmt(j.queuedAt)}</td>`, finished: `<td>${fmt(j.finishedAt)}</td>`,
+    result: `<td>${badge(statusCls(j.status), j.status === 'Done' ? (j.changed ? 'Changed' : 'Unchanged') : j.status)}${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}</td>`,
+    rows: `<td class="num">${j.rowCount ?? '—'}</td>`, duration: `<td class="num">${dur(j.durationMs)}</td>`,
+  };
+  return `<tr>${cols.map(c => m[c]).join('')}</tr>`;
+}
+
+async function refreshJobs() {
+  const [running, queued] = await Promise.all([get('/api/sync/jobs?status=Running&take=50'), get('/api/sync/jobs?status=Queued&take=20')]);
+  $('runningCount').textContent = running.total ? `${running.total} now` : '';
+  $('running').innerHTML = running.jobs.length ? `<table><thead><tr><th>Hospital</th><th>Report</th><th>Week</th><th>Trigger</th><th>Started</th><th class="num">Elapsed</th></tr></thead><tbody>${
+    running.jobs.map(j => jobRow(j, ['hospital', 'report', 'week', 'trigger', 'started', 'elapsed'])).join('')}</tbody></table>` : empty('Nothing is running.');
+  const by = queued.queuedByTrigger;
+  $('queueCount').textContent = queued.total ? `${queued.total} waiting · ` + Object.entries(by).map(([k, v]) => `${k} ${v}`).join(' · ') : '';
+  $('queue').innerHTML = queued.jobs.length ? `<p class="note">The next ${queued.jobs.length}, in order:</p><div class="scroll"><table><thead><tr><th>Hospital</th><th>Report</th><th>Week</th><th>Trigger</th><th>Queued</th></tr></thead><tbody>${
+    queued.jobs.map(j => jobRow(j, ['hospital', 'report', 'week', 'trigger', 'queued'])).join('')}</tbody></table></div>` : empty('The queue is empty.');
+  const q = new URLSearchParams({ take: 100 });
+  if ($('fHospital').value) q.set('hospital', $('fHospital').value);
+  if ($('fSource').value) q.set('source', $('fSource').value);
+  if ($('fStatus').value) q.set('status', $('fStatus').value);
+  const recent = await get('/api/sync/jobs?' + q);
+  const done = recent.jobs.filter(j => j.finishedAt);
+  table($('recent'), ['Finished', 'Hospital', 'Report', 'Week', 'Result', '#Rows', '#Took'], done.map(j => jobRow(j, ['finished', 'hospital', 'report', 'week', 'result', 'rows', 'duration'])));
+}
+
+async function refreshSide() {
+  const [failing, controls, requests] = await Promise.all([get('/api/sync/failing?take=100'), get('/api/sync/controls'), get('/api/sync/requests?take=20')]);
+  table($('failing'), ['Hospital', 'Report', 'Week', 'Error', '#Attempts', 'Next retry'], failing.map(s =>
+    `<tr><td>${esc(s.hospitalSlug)}</td><td>${LABEL[s.source]}</td><td>${week(s.weekStart)}</td><td class="err">${esc(s.error)}</td><td class="num">${s.attempts}</td><td>${fmt(s.nextRetryAt)}</td></tr>`));
+  const c = controls.control || {};
+  const win = c.backfillFromHour == null ? 'any time' : `${c.backfillFromHour}:00–${c.backfillToHour}:00`;
+  const at = c.recentWeeksAtMinute == null ? '—' : `${String(Math.floor(c.recentWeeksAtMinute / 60)).padStart(2, '0')}:${String(c.recentWeeksAtMinute % 60).padStart(2, '0')}`;
+  const rows = [
+    ['Mode', `${c.mode}${c.pausedUntil ? ' until ' + fmt(c.pausedUntil) : ''}${c.reason ? ' · ' + c.reason : ''}`],
+    ['Apply to dashboards', c.applyToDashboards ? 'On' : 'Off'], ['Current week every', `${c.currentWeekMinutes} min`],
+    ['Recent weeks', `${c.recentWeeks}, at ${at}`], ['Backfill', `${c.backfillWeeks} weeks, ${win}`], ['Max parallel hospitals', c.maxParallelHospitals],
+    ...controls.sources.map(s => [LABEL[s.kind], `${s.enabled ? 'On' : 'Off'} · timeout ${s.commandTimeoutSec} s`]),
+    ...controls.hospitals.map(h => [`${h.hospitalSlug} (ProjectId ${h.projectId})`, `${h.enabled ? h.mode : 'Turned off'} · reports: ${KINDS.filter(k => h[k + 'On']).map(k => LABEL[k]).join(', ') || 'none'}${h.applyToDashboards ? '' : ' · dashboards frozen'}${h.backfillFrom ? ' · from ' + day(h.backfillFrom) : ''}`]),
+  ];
+  $('settings').innerHTML = `<table><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>
+    <h3 style="font-size:13px;margin:14px 0 6px">Change log</h3>
+    ${controls.log.length ? `<table><tbody>${controls.log.map(l => `<tr><td>${fmt(l.at)}</td><td>${esc(l.userName)}</td><td>${esc(l.scope)} · ${esc(l.setting)}: ${esc(l.oldValue ?? '—')} → ${esc(l.newValue ?? '—')}${l.reason ? `<div class="note">${esc(l.reason)}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : empty('No changes yet.')}`;
+  table($('requests'), ['Asked', 'By', 'What', 'Result'], requests.map(r =>
+    `<tr><td>${fmt(r.createdAt)}</td><td>${esc(r.requestedBy)}</td><td>${esc(r.kind)}${r.hospitalSlug ? ' · ' + esc(r.hospitalSlug) : ''}${r.source ? ' · ' + LABEL[r.source] : ''}${r.fromWeek ? ' · ' + day(r.fromWeek) + (r.toWeek && r.toWeek !== r.fromWeek ? '…' + day(r.toWeek) : '') : ''}</td>
+     <td>${r.doneAt ? `${badge('green', 'Done ' + ago(r.doneAt))}<div class="note">${esc(r.result || '')}</div>` : badge('grey', 'Waiting for the worker')}</td></tr>`));
+}
+
+async function refresh() {
+  try {
+    const o = await get('/api/sync/overview');
+    renderOverview(o);
+    await Promise.all([refreshJobs(), refreshSide(), refreshDrill()]);
+    $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+  } catch (e) { $('updated').textContent = 'Could not refresh: ' + e.message; }
+}
+$('fSource').innerHTML += KINDS.map(k => `<option value="${k}">${LABEL[k]}</option>`).join('');
+['fHospital', 'fSource', 'fStatus'].forEach(id => $(id).onchange = refreshJobs);
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

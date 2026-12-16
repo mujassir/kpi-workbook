@@ -14,6 +14,7 @@ import { Download } from '../shared/download';
 import { Icon } from '../shared/icon';
 import { Confirm } from '../shared/confirm';
 import { Col, UI } from '../shared/ui';
+import { ago } from './his-sync.models';
 
 /** Every week, newest first. */
 @Component({
@@ -44,7 +45,8 @@ export class WeeksPage {
     { key: 'a8', label: 'ER → surgery', type: 'text', value: r => kpiText(r.kpis['A8'], '%') },
     { key: 'a2', label: 'Insurance rejection', type: 'text', value: r => kpiText(r.kpis['A2'], '%') },
     { key: 'a6', label: 'Same-day cancellation', type: 'text', value: r => kpiText(r.kpis['A6'], '%') },
-    { key: 'rows', label: 'Rows: adm. · appr. · canc. · SSI', value: r => r.imported ? `imported from ${r.importedFrom ?? 'a workbook'}` : `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows} · ${r.ssiRows}` },
+    { key: 'rows', label: 'Rows: adm. · appr. · canc. · SSI', value: r => r.imported ? `imported from ${r.importedFrom ?? 'a workbook'}` : `${r.admissionRows} · ${r.approvalRows} · ${r.cancellationRows} · ${r.ssiRows}`,
+      sub: r => r.imported ? '' : r.origin === 'sync' ? `Synced from HIS · ${ago(r.syncedAt)}` : 'Uploaded' },
     { key: 'updatedAt', label: 'Last change', value: r => dmy(r.updatedAt),
       sub: r => r.createdBy === r.updatedBy ? `by ${r.updatedBy}` : `by ${r.updatedBy} · added by ${r.createdBy}` },
   ];
@@ -511,6 +513,14 @@ export class NewWeekPage {
         @if (error()) { <p class="notice bad">{{ error() }}@if (errorWeek()) { <a class="open" [routerLink]="['/weeks', errorWeek()]">Open {{ weekTitle(errorWeek()!) }}</a> }</p> }
         @if (saved()) { <p class="notice">Saved. The KPIs were recalculated.</p> }
         @if (!canEdit(r)) { <p class="notice" role="status">{{ readOnlyWhy(r) }}</p> }
+        @if (r.week.origin === 'sync') {
+          <p class="notice row" role="status"><span>Synced from HIS {{ ago(r.week.syncedAt) }}: its rows come from the HIS reports and are kept current by the sync. Its files cannot be replaced by hand.</span>
+            @if (auth.isGroupAdmin()) { <button class="btn sm" type="button" (click)="resync(r)" [disabled]="busy()">Re-sync now</button> }</p>
+        } @else if (!r.week.imported && auth.isGroupAdmin() && syncOn()) {
+          <p class="notice row" role="status"><span>Uploaded by hand: the HIS sync leaves it alone.</span>
+            <button class="btn sm" type="button" (click)="switchToSync(r)" [disabled]="busy()">Switch to HIS sync</button></p>
+        }
+        @if (syncNote()) { <p class="notice" role="status">{{ syncNote() }}</p> }
         @if (r.week.imported) {
           <p class="notice" role="status">Imported week: only its KPI values, from {{ r.week.importedFrom }}. It has no files, breakdowns or lists.
             @if (auth.canAddWeek()) { <a [routerLink]="['/weeks/new']" [queryParams]="{ hospital: r.week.hospital.slug }">Add the week with its files</a> to replace it. }</p>
@@ -545,9 +555,9 @@ export class NewWeekPage {
           @if (!r.week.imported) {
           <section class="card">
             <h2>Files</h2>
-            @if (canEdit(r)) { <p class="muted">Uploading a file again replaces that file's rows; the KPIs are recalculated.</p> }
+            @if (canEdit(r) && r.week.origin !== 'sync') { <p class="muted">Uploading a file again replaces that file's rows; the KPIs are recalculated.</p> }
             @for (f of files(r); track f.kind) {
-              @if (canEdit(r)) {
+              @if (canEdit(r) && r.week.origin !== 'sync') {
                 <v-kpi-drop class="file" mode="replace" [label]="f.label" [hint]="(f.name ?? 'not uploaded') + ' · ' + f.rows + ' rows'" [disabled]="busy()" (chosen)="replace(f.kind, $event)" />
                 @if (f.kind === 'cancellations') {
                   <label class="datefmt">Dates on the form written as
@@ -638,6 +648,9 @@ export class NewWeekPage {
     .output p { margin: 0; max-width: 760px; }
     .output .btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; white-space: nowrap; }
     .output v-icon { transform: rotate(180deg); }
+    .notice.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .notice.row > span { flex: 1; min-width: 240px; }
+    .btn.sm { padding: 4px 10px; font-size: 12.5px; }
   `,
 })
 export class WeekDetailsPage {
@@ -721,6 +734,30 @@ export class WeekDetailsPage {
     try { this.updated.set(await call()); this.saved.set(true); this.store.refresh(); }
     catch (err) { const a = toApiError(err); this.error.set(a.message); this.errorWeek.set(a.weekId ?? null); }
     finally { this.busy.set(false); }
+  }
+
+  /** The HIS sync is set up (its page answers): only then is "Switch to HIS sync" offered. */
+  private syncStatus = apiResource<{ configured: boolean }>(() => this.auth.isGroupAdmin() ? 'kpi/sync/overview' : null);
+  syncOn = computed(() => !!this.syncStatus.value()?.configured);
+  syncNote = signal<string | null>(null);
+  ago = ago;
+
+  async resync(r: KpiWeekResult): Promise<void> {
+    this.busy.set(true); this.error.set(null); this.syncNote.set(null);
+    try {
+      await firstValueFrom(this.api.post('kpi/sync/requests', { kind: 'run', hospital: r.week.hospital.slug, fromWeek: r.week.weekStart, toWeek: r.week.weekStart }));
+      this.syncNote.set('Requested: the sync service pulls this week again within a minute, and the KPI app applies it if HIS changed.');
+    } catch (err) { this.error.set(toApiError(err).message); }
+    finally { this.busy.set(false); }
+  }
+
+  async switchToSync(r: KpiWeekResult): Promise<void> {
+    if (!await this.ask.ask({ title: `Switch "${r.week.title}" to HIS sync?`, ok: 'Switch to HIS sync',
+      message: 'From now on the sync replaces its rows with the HIS reports and keeps them current. Its files can no longer be replaced by hand.' })) return;
+    await this.run(async () => {
+      await firstValueFrom(this.api.post(`kpi/sync/weeks/${r.week.id}/origin`, {}));
+      return firstValueFrom(this.api.get<KpiWeekResult>(`kpi/weeks/${r.week.id}`));
+    });
   }
 
   async remove(): Promise<void> {

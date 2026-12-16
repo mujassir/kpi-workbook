@@ -12,7 +12,7 @@ import { chipKind, weekLabel } from '../shared/kpi';
 import { Chip } from '../shared/ui';
 
 /** Who sees an item: group users only, adders of weeks (admins and editors), admins, group admins. Unset = everyone. */
-type Need = 'group' | 'add' | 'admin' | 'groupAdmin';
+type Need = 'group' | 'add' | 'admin' | 'groupAdmin' | 'syncPage';
 interface NavItem { path: string; label: string; icon: string; need?: Need; }
 interface NavGroup { label: string; items: NavItem[]; need?: Need; }
 
@@ -43,6 +43,7 @@ const GROUPS: NavGroup[] = [
     { path: '/settings/surgeons', label: 'Surgeon roster', icon: 'doctors' },
     { path: '/settings/dashboards', label: 'Dashboards', icon: 'layers', need: 'groupAdmin' },
     { path: '/settings/import', label: 'Import Setting', icon: 'data-import', need: 'groupAdmin' },
+    { path: '/settings/sync', label: 'HIS sync', icon: 'his-sync', need: 'syncPage' },
     { path: '/settings/users', label: 'Users', icon: 'lock', need: 'groupAdmin' },
   ] },
 ];
@@ -268,6 +269,7 @@ export class Shell {
       case 'add': return this.auth.canAddWeek();
       case 'admin': return this.auth.isAdmin();
       case 'groupAdmin': return this.auth.isGroupAdmin();
+      case 'syncPage': return this.auth.isGroupAdmin() && this.auth.syncPage();
       default: return true;
     }
   }

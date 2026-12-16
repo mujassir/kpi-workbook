@@ -1,0 +1,17 @@
+# HIS sync service: pulls the four reports from each hospital's HIS database into the sync schema (see docs/plans/his-sync-service.md).
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY global.json ./
+COPY src/KpiWorkbook.SyncData/KpiWorkbook.SyncData.csproj src/KpiWorkbook.SyncData/
+COPY src/KpiWorkbook.Sync/KpiWorkbook.Sync.csproj src/KpiWorkbook.Sync/
+RUN dotnet restore src/KpiWorkbook.Sync/KpiWorkbook.Sync.csproj
+COPY src/KpiWorkbook.SyncData/ src/KpiWorkbook.SyncData/
+COPY src/KpiWorkbook.Sync/ src/KpiWorkbook.Sync/
+RUN dotnet publish src/KpiWorkbook.Sync/KpiWorkbook.Sync.csproj -c Release -o /app --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
+COPY --from=build /app ./
+ENV ASPNETCORE_URLS=http://+:8080
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "KpiWorkbook.Sync.dll"]

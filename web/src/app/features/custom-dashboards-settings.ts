@@ -2,7 +2,9 @@ import { Component, ElementRef, computed, inject, signal, viewChild } from '@ang
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { toApiError } from '../core/auth';
-import { CustomDashboard, CustomDashboardEdit, CustomDashboards, DASH_ICONS } from '../core/custom-dashboards';
+import { API } from '../core/api';
+import { CustomDashboard, CustomDashboardEdit, CustomDashboards, DASH_ICONS, DashboardsImportResult } from '../core/custom-dashboards';
+import { Download } from '../shared/download';
 import { Confirm } from '../shared/confirm';
 import { Icon } from '../shared/icon';
 import { UI } from '../shared/ui';
@@ -21,7 +23,7 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
  */
 @Component({
   selector: 'v-custom-dashboards-settings',
-  imports: [FormsModule, RouterLink, Icon, ...UI],
+  imports: [FormsModule, RouterLink, Icon, Download, ...UI],
   template: `
     <v-page title="Dashboards" purpose="The dashboards under Dashboards in the menu, for every hospital.">
       <ng-container actions><button class="btn primary" type="button" (click)="open('add', null)">Add a dashboard</button></ng-container>
@@ -65,6 +67,43 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
               </tbody>
             </table>
           </div>
+        </section>
+
+        <section class="card">
+          <h2>Export and import dashboards</h2>
+          <p class="help"><b>Export as JSON</b> saves every dashboard, in menu order, as a file to import into another app (say staging into production) or keep
+            as a backup: its menu label, title, purpose, icon, whether it is in the menu or retired, and its sections and widgets.</p>
+          <p class="help"><b>Import JSON</b> takes a file exported here (or a KPI Engine setup file, for its dashboards). The file is checked strictly first:
+            an unknown field, a value of the wrong type or a missing value is named and nothing changes. Then you see every change it makes before you import it.
+            Dashboards this app lacks are added at the end of the menu, the others take the file's; none is deleted.</p>
+          <div class="setup-actions">
+            <v-download [url]="API + '/kpi/dashboards/pages/export'" label="Export as JSON" preparing="Preparing the file…" fallbackName="Dashboards.json" />
+            <label class="btn" [class.disabled]="busy() || importing()">
+              <input type="file" accept=".json,application/json" (change)="pick($event)" [disabled]="busy() || importing()" hidden />
+              <v-icon name="upload" [size]="16" /> {{ importing() && !plan() ? 'Checking the file…' : 'Import JSON' }}
+            </label>
+          </div>
+          @if (plan(); as p) {
+            <div class="plan" role="region" aria-label="What the import changes">
+              <p class="plan-head"><b>{{ p.fileName }}</b>
+                @if (p.exportedBy) { <span class="faint">exported by {{ p.exportedBy }}, {{ when(p.exportedAt!) }}</span> }</p>
+              @for (w of p.warnings; track w) { <p class="notice warn">{{ w }}</p> }
+              @if (!p.changes.length) { <p class="faint">Nothing to import: this app already has the same dashboards.</p> }
+              @else {
+                <table class="log">
+                  <thead><tr><th>Dashboard</th><th>Change</th></tr></thead>
+                  <tbody>@for (c of p.changes; track c.subject) { <tr><td class="mono">/dashboards/{{ c.subject }}</td><td>{{ c.summary }}</td></tr> }</tbody>
+                </table>
+              }
+              <div class="setup-actions">
+                @if (p.changes.length) {
+                  <button class="btn primary" type="button" (click)="applyImport()" [disabled]="importing()">
+                    {{ importing() ? 'Importing…' : 'Import ' + p.changes.length + (p.changes.length === 1 ? ' dashboard' : ' dashboards') }}</button>
+                }
+                <button class="btn" type="button" (click)="cancelImport()" [disabled]="importing()">{{ p.changes.length ? 'Cancel' : 'Close' }}</button>
+              </div>
+            </div>
+          }
         </section>
       </v-state>
     </v-page>
@@ -120,6 +159,13 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
     .nowrap { white-space: nowrap; font-size: 12px; }
     .chip { font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; font-weight: 500; }
     .chip.st.on { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+    label.btn.disabled { opacity: .6; pointer-events: none; }
+    .setup-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-top: 12px; }
+    .plan { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+    .plan-head { margin: 0 0 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+    table.log { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    .log td, .log th { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .mono { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
     .btn.sm { padding: 4px 10px; font-size: 12.5px; }
     .btn.danger { color: var(--bad); }
     .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -152,7 +198,40 @@ export class CustomDashboardsSettingsPage {
   error = signal<string | null>(null);
   notice = signal<string | null>(null);
 
+  readonly API = API;
   constructor() { this.pages.reload(); }
+
+  // ── Import a dashboards file (Export as JSON here, or a KPI Engine setup file): checked and previewed first ──
+  importing = signal(false);
+  plan = signal<DashboardsImportResult | null>(null);
+  private planBody: unknown = null;
+  async pick(ev: Event): Promise<void> {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    this.error.set(null); this.notice.set(null); this.cancelImport();
+    let body: unknown;
+    try { body = JSON.parse(await f.text()); }
+    catch { this.error.set(`${f.name} is not a JSON file: choose a file exported with Export as JSON.`); return; }
+    if (!isDashboardsFile(body)) { this.error.set(`${f.name} is not a dashboards file: choose a file exported here with Export as JSON.`); return; }
+    this.importing.set(true);
+    try { this.plan.set(await this.pages.importFile(body, f.name, false)); this.planBody = body; }
+    catch (e) { this.error.set(toApiError(e).message); }
+    finally { this.importing.set(false); }
+  }
+  async applyImport(): Promise<void> {
+    const p = this.plan();
+    if (!p || !this.planBody) return;
+    this.importing.set(true); this.error.set(null);
+    try {
+      const r = await this.pages.importFile(this.planBody, p.fileName ?? '', true);
+      this.cancelImport();
+      this.notice.set(`Imported ${r.changes.length} ${r.changes.length === 1 ? 'dashboard' : 'dashboards'}.`);
+    } catch (e) { this.error.set(toApiError(e).message); }
+    finally { this.importing.set(false); }
+  }
+  cancelImport(): void { this.plan.set(null); this.planBody = null; }
 
   kpiCount = (p: CustomDashboard) => p.layout.sections.reduce((a, s) => a + s.codes.length, 0);
   sectionsText = (p: CustomDashboard) => p.layout.sections.map(s => `${s.title || '(no header)'}: ${s.codes.join(', ') || 'none'}`).join('\n');
@@ -233,4 +312,11 @@ export class CustomDashboardsSettingsPage {
     } catch (err) { this.formError.set(toApiError(err).message); }
     finally { this.busy.set(false); }
   }
+}
+
+/** The quick check before the server's strict one: a JSON object from Export as JSON here (or a KPI Engine setup file), format 1. */
+function isDashboardsFile(x: unknown): boolean {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return false;
+  const o = x as Record<string, unknown>;
+  return (o['app'] === 'kpi-dashboards' || o['app'] === 'kpi-engine') && o['format'] === 1 && Array.isArray(o['pages']);
 }

@@ -23,6 +23,10 @@ public sealed record DashboardPageDto(string Key, string Label, string Title, st
 /// <summary>A custom dashboard's menu entry and heading, set in Settings → Custom dashboards. Key only when adding.</summary>
 public sealed record DashboardPageEdit(string? Key, string Label, string Title, string? Purpose, string? Icon);
 public sealed record DashboardPageOrder(List<string> Keys);
+/// <summary>The dashboards as a JSON file (Settings → Dashboards → Export): every page, in menu order. Pages has the shape of a KPI Engine setup file's.</summary>
+public sealed record DashboardsFile(string App, int Format, DateTime ExportedAt, string ExportedBy, List<EngineSetupPage> Pages);
+/// <summary>What an import changes (or changed, when Applied): one line per dashboard that is added or differs.</summary>
+public sealed record DashboardsImportResult(bool Applied, string? FileName, string? ExportedBy, DateTime? ExportedAt, List<EngineImportChange> Changes, List<string> Warnings);
 
 /// <summary>
 /// The KPI tiles of the dashboard sections, as group admins arrange them (add, remove, reorder). One layout per section for the
@@ -281,6 +285,103 @@ public sealed class KpiDashboards(KpiDbContext db, KpiService kpi)
         db.KpiDashboardPages.Remove(row);
         Log(db, row.Key, $"Deleted the dashboard: {row.Label}", user);
         await db.SaveChangesAsync(ct);
+    }
+
+    public const string FileApp = "kpi-dashboards";
+    public const int FileFormat = 1;
+
+    /// <summary>Every dashboard, in menu order, as a file to import into another app or keep as a backup.</summary>
+    public async Task<DashboardsFile> ExportAsync(string user, CancellationToken ct) =>
+        new(FileApp, FileFormat, DateTime.UtcNow, user,
+            (await db.KpiDashboardPages.AsNoTracking().OrderBy(p => p.SortOrder).ToListAsync(ct))
+                .Select(p => new EngineSetupPage(p.Key, p.Label, p.Title, p.Purpose, p.Icon, p.Status, p.Seeded, Layout(p))).ToList());
+
+    /// <summary>
+    /// Read a dashboards file (or a KPI Engine setup file, for its dashboards) and compare it with this app. With apply, add the
+    /// dashboards this app lacks (at the end of the menu) and update the others to the file's; none is deleted. KPIs and list
+    /// widgets this app lacks are left out with a warning.
+    /// </summary>
+    public async Task<DashboardsImportResult> ImportAsync(JsonElement body, string? fileName, bool apply, string user, CancellationToken ct)
+    {
+        int format; List<EngineSetupPage>? pages; string? by; DateTime? at;
+        switch (KpiFormulaService.AppOf(body))
+        {
+            case FileApp:
+                var d = StrictJson.Read<DashboardsFile>(body, "The dashboards file does not check out");
+                (format, pages, by, at) = (d.Format, d.Pages, d.ExportedBy, d.ExportedAt);
+                break;
+            case KpiFormulaService.SetupApp:
+                var e = StrictJson.Read<EngineSetupFile>(body, "The KPI Engine setup file does not check out");
+                (format, pages, by, at) = (e.Format, e.Pages, e.ExportedBy, e.ExportedAt);
+                break;
+            default: throw AppError.Invalid("This is not a dashboards file (exported from Settings → Dashboards).");
+        }
+        if (format != 1) throw AppError.Invalid($"The file is format {format}; this app reads format 1.");
+        if (pages is null || pages.Count == 0) throw AppError.Invalid("The file has no dashboard.");
+
+        var rows = await db.KpiDashboardPages.ToListAsync(ct);
+        var known = (await kpi.KpisAsync(ct)).ToDictionary(d => d.Code, d => d.Code, StringComparer.OrdinalIgnoreCase);
+        var changes = new List<EngineImportChange>();
+        var warnings = new List<string>();
+        var plan = PlanPages(pages, rows, known, changes, warnings);
+        var result = new DashboardsImportResult(false, fileName, by, at, changes, warnings);
+        if (!apply || plan.Count == 0) return result;
+
+        ApplyPages(db, rows, plan, user, DateTime.UtcNow);
+        Log(db, "", $"Imported {plan.Count} dashboard{(plan.Count == 1 ? "" : "s")} from {fileName ?? "a file"}" + (by is { Length: > 0 } ? $" (exported by {by}, {at:d MMM yyyy})" : ""),
+            user, changes.Select(c => $"{c.Subject}: {c.Summary}").Concat(warnings).ToList());
+        await db.SaveChangesAsync(ct);
+        return result with { Applied = true };
+    }
+
+    /// <summary>
+    /// The file's dashboards that are new or differ from this app's, checked and cleaned (unknown KPIs and widgets left out with a
+    /// warning), with a change line for each. Shared by this import and the KPI Engine setup import.
+    /// </summary>
+    public static List<(EngineSetupPage Page, string Json)> PlanPages(IEnumerable<EngineSetupPage?> filePages, List<KpiDashboardPage> rows,
+        IReadOnlyDictionary<string, string> known, List<EngineImportChange> changes, List<string> warnings)
+    {
+        var plan = new List<(EngineSetupPage Page, string Json)>();
+        foreach (var fp in filePages)
+        {
+            var key = fp?.Key?.Trim().ToLowerInvariant() ?? "";
+            if (fp is null || key == "trends" || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[a-z0-9][a-z0-9-]{1,39}$")
+                || string.IsNullOrWhiteSpace(fp.Label) || string.IsNullOrWhiteSpace(fp.Title)
+                || fp.Label.Trim().Length > MaxLabel || fp.Title.Trim().Length > MaxTitle || (fp.Purpose?.Trim().Length ?? 0) > MaxPurpose)
+            { warnings.Add($"Dashboard {fp?.Key}: not a dashboard: left out."); continue; }
+            if (plan.Any(x => x.Page.Key == key)) { warnings.Add($"Dashboard {key}: in the file twice: the first is used."); continue; }
+            var layout = Clean(fp.Layout ?? new([], []), known, w => warnings.Add($"Dashboard {key}: {w}"));
+            var json = Serialize(layout);
+            var icon = Icons.Contains(fp.Icon) ? fp.Icon : "dashboard";
+            var status = fp.Status == Retired ? Retired : Active;
+            var page = fp with { Key = key, Label = fp.Label.Trim(), Title = fp.Title.Trim(), Purpose = fp.Purpose?.Trim() ?? "", Icon = icon, Status = status, Layout = layout };
+            var mine = rows.FirstOrDefault(r => r.Key == key);
+            if (mine is null) { plan.Add((page, json)); changes.Add(new EngineImportChange("page", key, $"Add the dashboard {page.Label}")); continue; }
+            var what = new List<string>();
+            if (mine.Label != page.Label) what.Add("menu label");
+            if (mine.Title != page.Title) what.Add("title");
+            if (mine.Purpose != page.Purpose) what.Add("purpose");
+            if (mine.Icon != page.Icon) what.Add("icon");
+            if (mine.Status != page.Status) what.Add(page.Status == Retired ? "retired" : "brought back");
+            if (Serialize(Layout(mine)) != json) what.Add("layout");
+            if (what.Count == 0) continue;
+            plan.Add((page, json));
+            changes.Add(new EngineImportChange("page", key, $"Change {mine.Label}: " + string.Join(", ", what)));
+        }
+        return plan;
+    }
+
+    /// <summary>Write PlanPages' dashboards: new ones at the end of the menu. Saved with the caller's SaveChangesAsync.</summary>
+    public static void ApplyPages(KpiDbContext db, List<KpiDashboardPage> rows, List<(EngineSetupPage Page, string Json)> plan, string user, DateTime now)
+    {
+        var order = rows.Select(r => r.SortOrder).DefaultIfEmpty(0).Max();
+        foreach (var (pg, json) in plan)
+        {
+            var row = rows.FirstOrDefault(r => r.Key == pg.Key);
+            if (row is null) db.KpiDashboardPages.Add(row = new KpiDashboardPage { Key = pg.Key, SortOrder = ++order, Seeded = pg.Seeded, CreatedBy = user, CreatedAt = now });
+            (row.Label, row.Title, row.Purpose, row.Icon, row.Status, row.LayoutJson, row.UpdatedBy, row.UpdatedAt) =
+                (pg.Label, pg.Title, pg.Purpose, pg.Icon, pg.Status, json, user, now);
+        }
     }
 
     private async Task<KpiDashboardPage> PageAsync(string key, CancellationToken ct) =>

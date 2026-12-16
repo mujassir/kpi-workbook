@@ -180,4 +180,64 @@ public sealed class CustomDashboardTests : IAsyncLifetime
         Assert.Contains((await _s.ImportAsync(json, "setup.json", apply: true, "admin", default)).Changes, c => c.Kind == "trends");
         Assert.Equal(2, (await trends.GetAsync(default)).Layout!.Tabs.Count);
     }
+
+    // ── Export and import as JSON (Settings → Dashboards) ──
+
+    private static JsonElement ToJson(object o) => JsonSerializer.SerializeToElement(o, KpiService.Json);
+
+    [Fact]
+    public async Task Exported_dashboards_import_back_with_nothing_to_change()
+    {
+        var file = await _boards.ExportAsync("admin", default);
+        Assert.Equal(KpiDashboards.FileApp, file.App);
+        Assert.Equal((await _boards.ListPagesAsync(default)).Select(p => p.Key), file.Pages.Select(p => p.Key));
+        var r = await _boards.ImportAsync(ToJson(file), "same.json", apply: true, "admin", default);
+        Assert.Empty(r.Changes);
+        Assert.False(r.Applied);
+    }
+
+    [Fact]
+    public async Task An_import_adds_new_dashboards_updates_others_and_deletes_none()
+    {
+        var file = await _boards.ExportAsync("admin", default);
+        var pages = file.Pages.Skip(1).ToList();
+        pages[0] = pages[0] with { Label = "OPD (renamed)" };
+        pages.Add(pages[0] with { Key = "new-one", Label = "New one", Seeded = false,
+            Layout = new([new DashboardSection("S", ["A2", "ZZ9"])], [new DashboardList("nope", null, "half")]) });
+        var edited = file with { Pages = pages };
+
+        var preview = await _boards.ImportAsync(ToJson(edited), "f.json", apply: false, "admin", default);
+        Assert.Equal(["opd", "new-one"], preview.Changes.Select(c => c.Subject));
+        Assert.Contains(preview.Warnings, w => w.Contains("ZZ9"));
+        Assert.Contains(preview.Warnings, w => w.Contains("nope"));
+        Assert.Null((await _boards.ListPagesAsync(default)).FirstOrDefault(p => p.Key == "new-one"));
+
+        var applied = await _boards.ImportAsync(ToJson(edited), "f.json", apply: true, "admin", default);
+        Assert.True(applied.Applied);
+        var after = await _boards.ListPagesAsync(default);
+        Assert.Equal("OPD (renamed)", after.Single(p => p.Key == "opd").Label);
+        Assert.Equal("new-one", after[^1].Key);
+        Assert.Equal(["A2"], after[^1].Layout.Sections[0].Codes);
+        Assert.Contains(after, p => p.Key == "overview"); // not in the file, not deleted
+    }
+
+    [Fact]
+    public async Task An_engine_setup_file_imports_its_dashboards()
+    {
+        var setup = await _s.ExportAsync("admin", default);
+        var r = await _boards.ImportAsync(ToJson(setup), "engine.json", apply: false, "admin", default);
+        Assert.Empty(r.Changes);
+    }
+
+    [Theory]
+    [InlineData("""{"app":"kpi-dashboards","format":1,"exportedAt":"2026-01-01T00:00:00Z","exportedBy":"a","pages":[],"extra":1}""", "'extra'")]
+    [InlineData("""{"app":"kpi-dashboards","format":"1","exportedAt":"2026-01-01T00:00:00Z","exportedBy":"a","pages":[]}""", "format")]
+    [InlineData("""{"app":"kpi-dashboards","format":1,"exportedAt":"2026-01-01T00:00:00Z","exportedBy":"a","pages":[{"key":"x1","label":"X","title":"X","purpose":"","icon":"list","status":"active","seeded":false,"layout":{"sections":[{"title":"","codes":[3]}],"lists":[]}}]}""", "pages[0].layout.sections[0].codes[0]")]
+    [InlineData("""{"app":"kpi-dashboards","format":1,"exportedAt":"2026-01-01T00:00:00Z","exportedBy":"a","pages":[{"key":"x1","title":"X","purpose":"","icon":"list","status":"active","seeded":false,"layout":{"sections":[],"lists":[]}}]}""", "pages[0].label")]
+    [InlineData("""{"app":"something","format":1}""", "not a dashboards file")]
+    public async Task A_file_that_does_not_check_out_changes_nothing(string json, string named)
+    {
+        var e = await Assert.ThrowsAsync<AppError>(() => _boards.ImportAsync(JsonDocument.Parse(json).RootElement, "bad.json", true, "admin", default));
+        Assert.Contains(named, e.Message);
+    }
 }

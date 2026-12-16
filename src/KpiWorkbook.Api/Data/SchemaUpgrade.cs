@@ -38,6 +38,11 @@ public static class SchemaUpgrade
         await AddColumn(db, "KpiWeeks", "ImportedValuesJson", "TEXT NULL", ct);
         await AddColumn(db, "KpiWeeks", "ImportedFrom", "TEXT NULL", ct);
         await AddColumn(db, "KpiCancellationRows", "DateNote", "TEXT NULL", ct);
+        // HIS sync: where a week's rows come from, and the snapshots a synced week was built from.
+        await AddColumn(db, "KpiWeeks", "Origin", "TEXT NOT NULL DEFAULT 'upload'", ct);
+        await AddColumn(db, "KpiWeeks", "SyncHash", "TEXT NULL", ct);
+        await AddColumn(db, "KpiWeeks", "SyncedAt", "TEXT NULL", ct);
+        await Exec(db, """UPDATE "KpiWeeks" SET "Origin" = 'imported' WHERE "Imported" = 1 AND "Origin" = 'upload';""", ct);
         await Exec(db, """
             CREATE TABLE IF NOT EXISTS "KpiSsiRows" (
                 "Id" TEXT NOT NULL CONSTRAINT "PK_KpiSsiRows" PRIMARY KEY, "WeekId" TEXT NOT NULL, "RowNo" INTEGER NOT NULL, "SsiId" TEXT NULL,

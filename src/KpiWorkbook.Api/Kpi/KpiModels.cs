@@ -112,7 +112,8 @@ public sealed record KpiHospitalRef(Guid Id, string Slug, string Name);
 public sealed record KpiWeekSummary(Guid Id, KpiHospitalRef Hospital, string Title, string WeekStart, string WeekEnd, bool WeekStartFixed, int? ElectiveCasesPerformed,
     string? AdmissionFile, int AdmissionRows, string? ApprovalFile, int ApprovalRows, string? CancellationFile, int CancellationRows,
     string? SsiFile, int SsiRows, bool Imported, string? ImportedFrom,
-    string CreatedBy, DateTime CreatedAt, string UpdatedBy, DateTime UpdatedAt, Dictionary<string, double?> Kpis, string Status);
+    string CreatedBy, DateTime CreatedAt, string UpdatedBy, DateTime UpdatedAt, Dictionary<string, double?> Kpis, string Status,
+    string Origin = "upload", DateTime? SyncedAt = null);
 
 /// <summary>
 /// What a KPI adds up from, so hospitals can be combined into the group and weeks into a rolling value.

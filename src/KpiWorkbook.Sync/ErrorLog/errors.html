@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HIS sync · exceptions</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="top">
+  <h1>HIS sync</h1>
+  <nav><a href="/">Status</a><a href="/errors" class="on">Exceptions</a></nav>
+  <span class="meta" id="updated">Loading…</span>
+</header>
+<main>
+  <section class="card">
+    <h2>Exceptions <small>warnings and errors of the sync service, kept 30 days · read-only</small></h2>
+    <div class="row">
+      <label>From <input type="datetime-local" id="from"></label>
+      <label>To <input type="datetime-local" id="to"></label>
+      <select id="level"><option value="">All levels</option><option>Warning</option><option>Error</option><option>Critical</option></select>
+      <input id="component" placeholder="Component">
+      <input id="hospital" placeholder="Hospital">
+      <select id="source"><option value="">All reports</option><option value="admissions">Admissions</option><option value="approvals">Approval Desk</option>
+        <option value="cancellations">Cancellations</option><option value="ssi">SSI</option></select>
+      <input id="q" placeholder="Search message or type" style="min-width:220px">
+      <select id="view"><option value="groups">Grouped</option><option value="list">List</option></select>
+    </div>
+    <p class="note" id="summary"></p>
+    <div class="scroll" style="max-height:none"><table id="rows"></table></div>
+    <div class="row" id="pager" style="margin-top:8px"></div>
+  </section>
+  <section class="card" id="detailCard" hidden>
+    <h2>Detail <small id="detailId"></small><button id="copy" style="margin-left:auto">Copy</button></h2>
+    <div id="detail"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t = d => d ? new Date(/Z$|[+-]\d\d:\d\d$/.test(d) ? d : d + 'Z') : null;
+const fmt = d => { const x = t(d); return x ? x.toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'; };
+const lvl = l => `<span class="badge ${l === 'Warning' ? 'amber' : 'red'}">${esc(l)}</span>`;
+const LABEL = { admissions: 'Admissions', approvals: 'Approval Desk', cancellations: 'Cancellations', ssi: 'SSI' };
+let page = 1, fingerprint = '', detailText = '';
+
+function params() {
+  const p = new URLSearchParams();
+  const from = $('from').value ? new Date($('from').value) : new Date(Date.now() - 864e5);
+  p.set('from', from.toISOString());
+  if ($('to').value) p.set('to', new Date($('to').value).toISOString());
+  for (const k of ['level', 'component', 'hospital', 'source', 'q']) if ($(k).value.trim()) p.set(k, $(k).value.trim());
+  return p;
+}
+
+async function load() {
+  try {
+    const p = params();
+    if ($('view').value === 'groups' && !fingerprint) {
+      const r = await (await fetch('/api/sync/errors/groups?' + p)).json();
+      $('summary').textContent = `${r.groups.reduce((n, g) => n + g.count, 0)} entries in ${r.groups.length} groups, ${fmt(r.from)} – ${fmt(r.to)}.`;
+      $('rows').innerHTML = r.groups.length ? `<thead><tr><th>Level</th><th>Type · message</th><th class="num">Count</th><th>First seen</th><th>Last seen</th><th>Hospitals</th><th>24 h</th></tr></thead><tbody>${
+        r.groups.map(g => { const max = Math.max(...g.spark, 1); return `<tr class="grp" data-f="${g.fingerprint}" style="cursor:pointer"><td>${lvl(g.level)}</td>
+          <td><span class="mono">${esc(g.exceptionType || g.component)}</span><div>${esc(g.message.slice(0, 240))}</div></td><td class="num"><b>${g.count}</b></td>
+          <td>${fmt(g.firstSeen)}</td><td>${fmt(g.lastSeen)}</td><td>${esc(g.hospitals.join(', ') || '—')}</td>
+          <td><span class="spark">${g.spark.map(v => `<i style="height:${Math.round(18 * v / max)}px"></i>`).join('')}</span></td></tr>`; }).join('')}</tbody>`
+        : `<tbody><tr><td class="empty">No exceptions in this range.</td></tr></tbody>`;
+      $('rows').querySelectorAll('tr.grp').forEach(tr => tr.onclick = () => { fingerprint = tr.dataset.f; page = 1; load(); });
+      $('pager').innerHTML = '';
+    } else {
+      if (fingerprint) p.set('fingerprint', fingerprint);
+      p.set('page', page);
+      const r = await (await fetch('/api/sync/errors?' + p)).json();
+      $('summary').innerHTML = `${r.total} entries${fingerprint ? ' in this group · <a href="#" id="back">all groups</a>' : ''}.`;
+      if (fingerprint) $('back').onclick = e => { e.preventDefault(); fingerprint = ''; load(); };
+      $('rows').innerHTML = r.rows.length ? `<thead><tr><th>Time</th><th>Level</th><th>Component</th><th>Hospital · report · week</th><th>Message</th></tr></thead><tbody>${
+        r.rows.map(e => `<tr class="one" data-id="${e.id}" style="cursor:pointer"><td>${fmt(e.at)}</td><td>${lvl(e.level)}</td><td class="mono">${esc(e.component.split('.').pop())}</td>
+          <td>${esc([e.hospitalSlug, LABEL[e.source] || e.source, e.weekStart?.slice(0, 10)].filter(Boolean).join(' · ') || '—')}</td>
+          <td>${e.exceptionType ? `<span class="mono">${esc(e.exceptionType)}</span><br>` : ''}${esc(e.message.slice(0, 300))}</td></tr>`).join('')}</tbody>`
+        : `<tbody><tr><td class="empty">No exceptions in this range.</td></tr></tbody>`;
+      $('rows').querySelectorAll('tr.one').forEach(tr => tr.onclick = () => detail(tr.dataset.id));
+      const pages = Math.max(1, Math.ceil(r.total / r.pageSize));
+      $('pager').innerHTML = pages > 1 ? `<button id="prev" ${page <= 1 ? 'disabled' : ''}>Newer</button><span class="note">Page ${page} of ${pages}</span><button id="next" ${page >= pages ? 'disabled' : ''}>Older</button>` : '';
+      if (pages > 1) { $('prev').onclick = () => { page--; load(); }; $('next').onclick = () => { page++; load(); }; }
+    }
+    $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+  } catch (e) { $('updated').textContent = 'Could not load: ' + e.message; }
+}
+
+async function detail(id) {
+  const e = await (await fetch('/api/sync/errors/' + id)).json();
+  $('detailCard').hidden = false;
+  $('detailId').textContent = `#${e.id}`;
+  const ctx = [e.hospitalSlug && 'Hospital: ' + e.hospitalSlug, e.source && 'Report: ' + (LABEL[e.source] || e.source), e.weekStart && 'Week: ' + e.weekStart.slice(0, 10),
+    e.jobId && 'Job: ' + e.jobId, e.sqlErrorNumber != null && 'SQL error: ' + e.sqlErrorNumber, e.machineName && 'Machine: ' + e.machineName].filter(Boolean);
+  detailText = [`${e.level} at ${fmt(e.at)} — ${e.component}`, ...ctx, e.exceptionType ? 'Type: ' + e.exceptionType : '', '', e.message,
+    e.stackTrace ? '\n' + e.stackTrace : '', e.inner ? '\n--- inner ---\n' + e.inner : ''].filter(x => x !== null).join('\n');
+  $('detail').innerHTML = `<p>${lvl(e.level)} ${fmt(e.at)} · <span class="mono">${esc(e.component)}</span></p>
+    <p class="note">${esc(ctx.join(' · '))}${e.jobId ? ` · <a href="/">see the status page</a>` : ''}</p>
+    ${e.exceptionType ? `<p class="mono">${esc(e.exceptionType)}</p>` : ''}<pre>${esc(e.message)}</pre>
+    ${e.stackTrace ? `<h3 style="font-size:13px">Stack trace</h3><pre>${esc(e.stackTrace)}</pre>` : ''}
+    ${e.inner ? `<h3 style="font-size:13px">Inner exceptions</h3><pre>${esc(e.inner)}</pre>` : ''}`;
+  $('detailCard').scrollIntoView({ behavior: 'smooth' });
+}
+
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(detailText); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy', 1500); } catch { } };
+for (const id of ['from', 'to', 'level', 'source', 'view']) $(id).onchange = () => { page = 1; fingerprint = ''; load(); };
+for (const id of ['component', 'hospital', 'q']) { let tm; $(id).oninput = () => { clearTimeout(tm); tm = setTimeout(() => { page = 1; load(); }, 400); }; }
+load();
+setInterval(() => { if (page === 1) load(); }, 15000);
+</script>
+</body>
+</html>

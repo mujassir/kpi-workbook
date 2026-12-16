@@ -1,4 +1,10 @@
 # Local run: http://localhost:5240. The database (kpi.db), uploads and sign-in keys live in ./data (not in git).
+#
+# HIS sync (local testing): kpi-sql is a SQL Server holding the sync schema (database KpiSync) and, once
+# scripts/his-stub/load.sh has run, a stand-in HIS (HisGroup + one database per sample hospital). kpi-sync pulls
+# from it; its read-only status page is http://localhost:5260. The KPI app shows and controls it under
+# Settings → HIS sync. The passwords below are local test values: set KPI_SQL_PASSWORD / HIS_READER_PASSWORD in .env to change them.
+
 services:
   kpi-workbook:
     build: .
@@ -10,7 +16,60 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       # Local testing only: allows short passwords. Remove for real use (the default minimum is 10).
       Auth__MinPasswordLength: "3"
+      Sync__Enabled: "true"
+      ConnectionStrings__Sync: "Server=kpi-sql;Database=KpiSync;User Id=sa;Password=${KPI_SQL_PASSWORD:-KpiLocal_Sql2026!};TrustServerCertificate=True"
+      Sync__UiUrl: "http://localhost:5260"
+      # Development only: shows Settings → HIS sync. Leave it out on the HIS servers (IIS): there the page is hidden from everyone.
+      Sync__ShowPage: "true"
     volumes:
       - ./data:/data
+    depends_on:
+      - kpi-sql
     restart: unless-stopped
 
+  kpi-sync:
+    build:
+      context: .
+      dockerfile: Dockerfile.sync
+    image: kpi-sync:local
+    container_name: kpi-sync
+    ports:
+      - "5260:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TZ: Asia/Riyadh
+      ConnectionStrings__Kpi: "Server=kpi-sql;Database=KpiSync;User Id=sa;Password=${KPI_SQL_PASSWORD:-KpiLocal_Sql2026!};TrustServerCertificate=True"
+      GroupDb__ConnectionString: "Server=kpi-sql;Database=HisGroup;User Id=his_reader;Password=${HIS_READER_PASSWORD:-HisReader_2026!};TrustServerCertificate=True"
+      # The stand-in HIS's procedures (scripts/his-stub). The real ones come from the HIS team.
+      Sources__admissions__Procedure: dbo.KPI_Admissions
+      Sources__approvals__Procedure: dbo.KPI_Approvals
+      Sources__cancellations__Procedure: dbo.KPI_Cancellations
+      Sources__ssi__Procedure: dbo.KPI_Ssi
+      # Local testing: backfill at any hour.
+      Defaults__BackfillWindow: any
+    depends_on:
+      kpi-sql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  kpi-sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: kpi-sql
+    ports:
+      - "14334:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${KPI_SQL_PASSWORD:-KpiLocal_Sql2026!}"
+      MSSQL_PID: Developer
+    volumes:
+      - kpi-sql:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  kpi-sql:

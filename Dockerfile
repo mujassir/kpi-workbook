@@ -10,7 +10,9 @@ FROM mcr.microsoft.com/dotnet/sdk:8.0 AS api
 WORKDIR /src
 COPY global.json KpiWorkbook.sln ./
 COPY src/KpiWorkbook.Api/KpiWorkbook.Api.csproj src/KpiWorkbook.Api/
+COPY src/KpiWorkbook.SyncData/KpiWorkbook.SyncData.csproj src/KpiWorkbook.SyncData/
 RUN dotnet restore src/KpiWorkbook.Api/KpiWorkbook.Api.csproj
+COPY src/KpiWorkbook.SyncData/ src/KpiWorkbook.SyncData/
 COPY src/KpiWorkbook.Api/ src/KpiWorkbook.Api/
 RUN rm -rf src/KpiWorkbook.Api/wwwroot && dotnet publish src/KpiWorkbook.Api/KpiWorkbook.Api.csproj -c Release -o /app --no-restore
 

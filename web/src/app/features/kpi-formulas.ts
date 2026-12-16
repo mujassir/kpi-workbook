@@ -11,6 +11,7 @@ import { KpiGroups } from '../core/kpi-groups';
 import { apiResource } from '../core/resource';
 import { Confirm } from '../shared/confirm';
 import { Download } from '../shared/download';
+import { Icon } from '../shared/icon';
 import { UI } from '../shared/ui';
 import { EngineGuide, EngineGuideButton, EngineSource, ExprInput, FormulaPreview } from './kpi-formulas.parts';
 import {
@@ -1181,7 +1182,7 @@ const KIND_LABELS: Record<string, string> = {
 /** The KPI Engine's settings: which calculation the dashboards use for the KPI values. Switching recalculates every stored week. */
 @Component({
   selector: 'v-kpi-engine-config',
-  imports: [RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton, Download],
+  imports: [RouterLink, DatePipe, ...UI, EngineGuide, EngineGuideButton, Download, Icon],
   template: `
     <v-page title="Engine settings" purpose="Which calculation the dashboards use for the KPI values.">
       <ng-container actions><v-engine-guide-btn [(open)]="about" />
@@ -1233,15 +1234,19 @@ const KIND_LABELS: Record<string, string> = {
           </section>
 
           <section class="card">
-            <h2>Export setup</h2>
-            <p class="help">Download the engine's setup as an Excel workbook to read or review: every KPI's definition and published formula, the published
-              datasets (one row per step) and the parameters with their values and defaults. Drafts and earlier versions are not included.</p>
+            <h2>Export and import setup</h2>
+            <p class="help"><b>Export as JSON</b> saves the engine's setup as a file to import into another app (say staging into production) or keep as a backup:
+              every KPI's definition and published formula, the published datasets, the parameter values, the KPI groups and the dashboards.
+              <b>Export as Excel</b> is the same setup as a workbook to read or review. Drafts and earlier versions are in neither.</p>
+            <p class="help"><b>Import JSON</b> takes a file exported here. The file is checked strictly first: an unknown field, a value of the wrong type
+              or a missing value is named and nothing changes. Then you see every change it makes before you import it.</p>
             <div class="setup-actions">
-              <v-download [url]="API + '/kpi/engine-config/export/excel'" label="Export to Excel" preparing="Preparing the workbook…" fallbackName="KPI Engine setup.xlsx" />
+              <v-download [url]="API + '/kpi/engine-config/export'" label="Export as JSON" preparing="Preparing the file…" fallbackName="KPI Engine setup.json" />
+              <v-download [url]="API + '/kpi/engine-config/export/excel'" label="Export as Excel" preparing="Preparing the workbook…" fallbackName="KPI Engine setup.xlsx" />
               @if (SHOW_IMPORT) {
               <label class="btn" [class.disabled]="busy() || importing()">
                 <input type="file" accept=".json,application/json" (change)="pick($event)" [disabled]="busy() || importing()" hidden />
-                {{ importing() && !plan() ? 'Reading the file…' : 'Import setup…' }}
+                <v-icon name="upload" [size]="16" /> {{ importing() && !plan() ? 'Checking the file…' : 'Import JSON' }}
               </label>
               }
             </div>
@@ -1354,8 +1359,8 @@ export class KpiEngineConfigPage {
   readonly KIND_LABELS = KIND_LABELS;
   readonly API = API;
   readonly LOG_PAGE = 15;
-  /** Importing a setup file (exported as JSON by GET kpi/engine-config/export) is hidden for now; the API still offers it. */
-  readonly SHOW_IMPORT = false;
+  /** Importing a setup file (exported as JSON by GET kpi/engine-config/export). */
+  readonly SHOW_IMPORT = true;
   readonly sources: CalculationSource[] = ['code', 'engine'];
   changes = apiResource<EngineChange[]>(() => 'kpi/engine-config/changes', () => ({ take: 200 }));
   log = computed(() => this.changes.value() ?? []);
@@ -1417,6 +1422,7 @@ export class KpiEngineConfigPage {
     let body: unknown;
     try { body = JSON.parse(await f.text()); }
     catch { this.error.set(`${f.name} is not a JSON file: choose a setup file exported from Engine settings.`); return; }
+    if (!isSetupFile(body)) { this.error.set(`${f.name} is not a KPI Engine setup file: choose a file exported here with Export as JSON.`); return; }
     this.importing.set(true);
     try {
       this.plan.set(await firstValueFrom(this.api.post<EngineImportResult>(`kpi/engine-config/import?fileName=${encodeURIComponent(f.name)}`, body)));
@@ -1449,4 +1455,10 @@ export class KpiEngineConfigPage {
   }
 
   cancelImport(): void { this.plan.set(null); this.planBody = null; }
+}
+
+/** The quick check before the server's strict one: a JSON object exported by Engine settings, format 1. */
+function isSetupFile(x: unknown): x is { app: 'kpi-engine'; format: 1 } {
+  return typeof x === 'object' && x !== null && !Array.isArray(x)
+    && (x as Record<string, unknown>)['app'] === 'kpi-engine' && (x as Record<string, unknown>)['format'] === 1;
 }

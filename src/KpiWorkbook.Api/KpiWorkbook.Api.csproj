@@ -14,6 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\KpiWorkbook.SyncData\KpiWorkbook.SyncData.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Kpi/defaults.json" LogicalName="KpiWorkbook.Api.Kpi.defaults.json" />
     <EmbeddedResource Include="Kpi/formulas.json" LogicalName="KpiWorkbook.Api.Kpi.formulas.json" />
   </ItemGroup>

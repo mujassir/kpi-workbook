@@ -677,5 +677,5 @@ public static class KpiCalculator
         new(w.Id, hospital, w.Title, D(w.WeekStart), D(w.WeekStart.AddDays(6)), w.WeekStartFixed, w.ElectiveCasesPerformed,
             w.AdmissionFile, w.AdmissionRows, w.ApprovalFile, w.ApprovalRows, w.CancellationFile, w.CancellationRows,
             w.SsiFile, w.SsiRows, w.Imported, w.ImportedFrom,
-            w.CreatedBy, w.CreatedAt, w.UpdatedBy, w.UpdatedAt, kpis, status);
+            w.CreatedBy, w.CreatedAt, w.UpdatedBy, w.UpdatedAt, kpis, status, w.Origin, w.SyncedAt);
 }

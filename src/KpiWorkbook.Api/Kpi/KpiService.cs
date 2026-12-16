@@ -20,7 +20,7 @@ public sealed record DataPaths(string Root)
 /// A hospital's weeks are recalculated together whenever a file, a week or the settings change, since surgery-dated
 /// KPIs read every file of the hospital.
 /// </summary>
-public sealed class KpiService(KpiDbContext db, DataPaths paths)
+public sealed partial class KpiService(KpiDbContext db, DataPaths paths)
 {
     public const string Admissions = "admissions", Approvals = "approvals", Cancellations = "cancellations", Ssi = "ssi";
     public static readonly string[] Kinds = [Admissions, Approvals, Cancellations, Ssi];
@@ -112,6 +112,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
     {
         var week = await WeekAsync(id, ct);
         if (week.Imported) throw AppError.Invalid("This week holds only values imported from a compiled workbook. Add a new week with its files: it replaces the imported one.");
+        if (week.Origin == KpiOrigins.Sync) throw AppError.Invalid("This week comes from HIS. Re-sync it instead (Settings → HIS sync).");
         var h = await db.Hospitals.AsNoTracking().FirstAsync(x => x.Id == week.HospitalId, ct);
         var (f, bytes) = await BufferAsync(file, ct);
         var rows = Parse(f);
@@ -234,7 +235,7 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
             if (weeks.Any(w => string.Equals(w.Title.Trim(), title, StringComparison.OrdinalIgnoreCase))) { skipped.Add($"{col.Header}: the title {title} is taken"); continue; }
             var week = new KpiWeek
             {
-                Id = Guid.NewGuid(), HospitalId = h.Id, Title = title, WeekStart = start, WeekStartFixed = true, Imported = true,
+                Id = Guid.NewGuid(), HospitalId = h.Id, Title = title, WeekStart = start, WeekStartFixed = true, Imported = true, Origin = KpiOrigins.Imported,
                 ImportedValuesJson = values, ImportedFrom = Cut(fileName, 200), CreatedBy = user, CreatedAt = now, UpdatedBy = user, UpdatedAt = now,
             };
             db.KpiWeeks.Add(week);
@@ -816,6 +817,27 @@ public sealed class KpiService(KpiDbContext db, DataPaths paths)
                     ("SICK", "Patient condition"), ("RESPIRATORY", "Patient condition"), ("BLOOD", "Patient condition"), ("RESCHEDULE", "Others"),
                 }.Select((r, i) => new KpiCancellationRule { Id = Guid.NewGuid(), Phrase = r.Phrase, Category = r.Category, SortOrder = i + 1 }));
         }
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        await AddOrDataRulesAsync(ct);
+    }
+
+    /// <summary>
+    /// Once, for a database whose rules were seeded before the "OR Data request" tab was read: add its four phrases when the
+    /// database lacks them and their category exists. An admin who deletes one later does not get it back.
+    /// </summary>
+    private async Task AddOrDataRulesAsync(CancellationToken ct)
+    {
+        const string flag = "cancellationRulesOrData";
+        if (await db.KpiEngineSettings.AnyAsync(x => x.Key == flag, ct)) return;
+        var rules = await db.KpiCancellationRules.ToListAsync(ct);
+        var categories = (await db.KpiCategories.Where(c => c.Kind == KpiCatalog.CancellationKind).Select(c => c.Name).ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var order = rules.Select(r => r.SortOrder).DefaultIfEmpty(0).Max();
+        foreach (var (phrase, category) in new[] { ("SICK", "Patient condition"), ("RESPIRATORY", "Patient condition"), ("BLOOD", "Patient condition"), ("RESCHEDULE", "Others") })
+            if (rules.Count > 0 && categories.Contains(category) && !rules.Any(r => string.Equals(r.Phrase.Trim(), phrase, StringComparison.OrdinalIgnoreCase)))
+                db.KpiCancellationRules.Add(new KpiCancellationRule { Id = Guid.NewGuid(), Phrase = phrase, Category = category, SortOrder = ++order });
+        db.KpiEngineSettings.Add(new KpiEngineSetting { Key = flag, Value = "1", UpdatedBy = "system", UpdatedAt = DateTime.UtcNow });
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
     }

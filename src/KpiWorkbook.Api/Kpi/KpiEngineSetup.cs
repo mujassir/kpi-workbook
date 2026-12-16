@@ -119,10 +119,8 @@ public sealed partial class KpiFormulaService
     /// </summary>
     public async Task<EngineImportResult> ImportAsync(JsonElement body, string? fileName, bool apply, string user, CancellationToken ct)
     {
-        EngineSetupFile? file;
-        try { file = body.Deserialize<EngineSetupFile>(KpiService.Json); }
-        catch (JsonException e) { throw AppError.Invalid($"This is not a KPI Engine setup file: {e.Message}"); }
-        if (file is null || file.App != SetupApp) throw AppError.Invalid("This is not a KPI Engine setup file (exported from Engine settings).");
+        if (AppOf(body) != SetupApp) throw AppError.Invalid("This is not a KPI Engine setup file (exported from Engine settings).");
+        var file = StrictJson.Read<EngineSetupFile>(body, "The KPI Engine setup file does not check out");
         if (file.Format != SetupFormat) throw AppError.Invalid($"The file is format {file.Format}; this app reads format {SetupFormat}.");
 
         var changes = new List<EngineImportChange>();
@@ -271,30 +269,7 @@ public sealed partial class KpiFormulaService
         if (file.Pages is { } filePages)
         {
             var known = defs.Keys.Concat(newKpis.Keys).ToDictionary(c => c, c => defs.TryGetValue(c, out var x) ? x.Code : c, StringComparer.OrdinalIgnoreCase);
-            foreach (var fp in filePages)
-            {
-                var key = fp?.Key?.Trim().ToLowerInvariant() ?? "";
-                if (fp is null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[a-z0-9][a-z0-9-]{1,39}$") || string.IsNullOrWhiteSpace(fp.Label) || string.IsNullOrWhiteSpace(fp.Title)
-                    || fp.Label.Trim().Length > KpiDashboards.MaxLabel || fp.Title.Trim().Length > KpiDashboards.MaxTitle || (fp.Purpose?.Trim().Length ?? 0) > KpiDashboards.MaxPurpose)
-                { warnings.Add($"Dashboard {fp?.Key}: not a dashboard: left out."); continue; }
-                var layout = KpiDashboards.Clean(fp.Layout ?? new([], []), known, w => warnings.Add($"Dashboard {key}: {w}"));
-                var json = KpiDashboards.Serialize(layout);
-                var icon = KpiDashboards.Icons.Contains(fp.Icon) ? fp.Icon : "dashboard";
-                var status = fp.Status == KpiDashboards.Retired ? KpiDashboards.Retired : KpiDashboards.Active;
-                var page = fp with { Key = key, Label = fp.Label.Trim(), Title = fp.Title.Trim(), Purpose = fp.Purpose?.Trim() ?? "", Icon = icon, Status = status, Layout = layout };
-                var mine = pageRows.FirstOrDefault(r => r.Key == key);
-                if (mine is null) { newPages.Add((page, json)); changes.Add(new EngineImportChange("page", key, $"Add the dashboard {page.Label}")); continue; }
-                var what = new List<string>();
-                if (mine.Label != page.Label) what.Add("menu label");
-                if (mine.Title != page.Title) what.Add("title");
-                if (mine.Purpose != page.Purpose) what.Add("purpose");
-                if (mine.Icon != page.Icon) what.Add("icon");
-                if (mine.Status != page.Status) what.Add(page.Status == KpiDashboards.Retired ? "retired" : "brought back");
-                if (KpiDashboards.Serialize(KpiDashboards.Layout(mine)) != json) what.Add("layout");
-                if (what.Count == 0) continue;
-                newPages.Add((page, json));
-                changes.Add(new EngineImportChange("page", key, "Change " + string.Join(", ", what)));
-            }
+            newPages = KpiDashboards.PlanPages(filePages, pageRows, known, changes, warnings);
         }
 
         // The Trends page: as the file lays it out (a file without one leaves it as it is).
@@ -387,14 +362,7 @@ public sealed partial class KpiFormulaService
             if (trendsRow is null) db.KpiEngineSettings.Add(trendsRow = new KpiEngineSetting { Key = KpiTrendsLayout.SettingKey });
             (trendsRow.Value, trendsRow.UpdatedBy, trendsRow.UpdatedAt) = (newTrends, user, now);
         }
-        var pageOrder = pageRows.Select(r => r.SortOrder).DefaultIfEmpty(0).Max();
-        foreach (var (pg, json) in newPages)
-        {
-            var row = pageRows.FirstOrDefault(r => r.Key == pg.Key);
-            if (row is null) db.KpiDashboardPages.Add(row = new KpiDashboardPage { Key = pg.Key, SortOrder = ++pageOrder, Seeded = pg.Seeded, CreatedBy = user, CreatedAt = now });
-            (row.Label, row.Title, row.Purpose, row.Icon, row.Status, row.LayoutJson, row.UpdatedBy, row.UpdatedAt) =
-                (pg.Label, pg.Title, pg.Purpose, pg.Icon, pg.Status, json, user, now);
-        }
+        KpiDashboards.ApplyPages(db, pageRows, newPages, user, now);
         await db.SaveChangesAsync(ct);
         foreach (var (code, f) in newFormulas)
         {
@@ -431,6 +399,10 @@ public sealed partial class KpiFormulaService
         if (recalc) await kpi.RecalculateAllAsync(ct);
         return result with { Applied = true, Recalculated = recalc };
     }
+
+    /// <summary>The file's "app" field: which export it came from.</summary>
+    public static string? AppOf(JsonElement body) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty("app", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
 
     /// <summary>A JSON value without its spacing: the seed writes lists as the file has them.</summary>
     private static string Compact(string json)

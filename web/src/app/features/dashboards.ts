@@ -272,7 +272,7 @@ export class Dashboard {
   /** The KPI groups in their order (KPI Engine → KPI groups). */
   get groups(): string[] { return this.kpiGroups.keys(); }
   t = computed(() => TITLES[this.view()]);
-  pageTitle = computed(() => { const h = this.hospitals.current()?.name; return h ? `${h} · ${this.t().title}` : this.t().title; });
+  pageTitle = computed(() => this.t().title);
   purpose = computed(() => {
     const r = this.store.result.value();
     if (r && this.view() === 'rejections') {

@@ -58,10 +58,24 @@ public class KpiWeek
     /// Null when the built-in code calculated the week: ResultJson holds its values.
     /// </summary>
     public string? CodedKpisJson { get; set; }
+    /// <summary>
+    /// Where the week's rows come from: "upload" (files added by hand), "sync" (the HIS sync, which keeps it current) or
+    /// "imported" (KPI values from a compiled workbook). The sync never changes an uploaded week unless a group admin
+    /// switches it to sync.
+    /// </summary>
+    public string Origin { get; set; } = KpiOrigins.Upload;
+    /// <summary>For a synced week: the hash of the HIS snapshots it was last built from (null = build it again).</summary>
+    public string? SyncHash { get; set; }
+    public DateTime? SyncedAt { get; set; }
     public string CreatedBy { get; set; } = "";
     public DateTime CreatedAt { get; set; }
     public string UpdatedBy { get; set; } = "";
     public DateTime UpdatedAt { get; set; }
+}
+
+public static class KpiOrigins
+{
+    public const string Upload = "upload", Sync = "sync", Imported = "imported";
 }
 
 /// <summary>A row of the Consolidated Admission Requests export, as uploaded.</summary>

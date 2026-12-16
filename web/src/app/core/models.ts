@@ -18,6 +18,7 @@ export interface KpiWeekSummary {
   /** The week holds only KPI values imported from a compiled WDS workbook (importedFrom). */ imported: boolean; importedFrom: string | null;
   createdBy: string; createdAt: string; updatedBy: string; updatedAt: string;
   kpis: Record<string, number | null>; status: string;
+  /** Where the week's rows come from: an upload, the HIS sync, or a compiled-workbook import. */ origin?: 'upload' | 'sync' | 'imported'; syncedAt?: string | null;
 }
 export interface KpiValue {
   code: string; group: KpiGroupKey; name: string; unit: Unit; better: Better; method: string; source: string;

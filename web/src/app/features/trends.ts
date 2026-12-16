@@ -232,9 +232,7 @@ export class TrendsPage {
   tabIndex = computed(() => Math.min(this.tab(), Math.max(0, this.tabs().length - 1)));
   current = computed(() => this.tabs()[this.tabIndex()] ?? null);
   heading = computed(() => {
-    const t = (this.editing() ? this.draft()?.title.trim() : this.saved()?.title) || DEFAULT_TITLE;
-    const h = this.hospitals.current()?.name;
-    return h ? `${h} · ${t}` : t;
+    return (this.editing() ? this.draft()?.title.trim() : this.saved()?.title) || DEFAULT_TITLE;
   });
   /** The charts of the open tab, with their KPI (a KPI the hospital's trends do not have is left out). */
   charts(t: Trends): { k: TrendSeries; width: Width }[] {

@@ -11,7 +11,8 @@ export interface Me {
   /** While a group admin is signed in as this user: the admin's name. */
   signedInBy?: string | null;
 }
-export interface AuthStatus { setupNeeded: boolean; missing: string[]; minPasswordLength: number; user: Me | null; }
+/** syncPage: Settings → HIS sync is shown (development only, Sync:ShowPage on the server). */
+export interface AuthStatus { setupNeeded: boolean; missing: string[]; minPasswordLength: number; user: Me | null; syncPage: boolean; }
 export interface ApiError { code: string; message: string; status: number; weekId?: string | null; }
 
 export function toApiError(e: unknown): ApiError {
@@ -52,12 +53,14 @@ export class Auth {
     const role = u.role === 'admin' ? 'admin' : u.role === 'editor' ? 'editor' : 'viewer';
     return `${u.hospital ? (hospitalName ?? u.hospital) : 'Group'} ${role}`;
   }
+  /** Settings → HIS sync is shown: development only (Sync:ShowPage on the server). */
+  readonly syncPage = signal(false);
   private checked: Promise<AuthStatus> | null = null;
 
   /** Ask the server once per page load who is signed in and whether setup is still open. */
   status(force = false): Promise<AuthStatus> {
     if (!this.checked || force) {
-      this.checked = firstValueFrom(this.api.get<AuthStatus>('auth/status')).then(s => { this.user.set(s.user); return s; });
+      this.checked = firstValueFrom(this.api.get<AuthStatus>('auth/status')).then(s => { this.user.set(s.user); this.syncPage.set(!!s.syncPage); return s; });
       this.checked.catch(() => { this.checked = null; });
     }
     return this.checked;
@@ -66,7 +69,7 @@ export class Auth {
   async login(userName: string, password: string): Promise<void> {
     const me = await firstValueFrom(this.api.post<Me>('auth/login', { userName, password }));
     this.user.set(me);
-    this.checked = Promise.resolve({ setupNeeded: false, missing: [], minPasswordLength: 10, user: me });
+    this.checked = Promise.resolve({ setupNeeded: false, missing: [], minPasswordLength: 10, user: me, syncPage: this.syncPage() });
   }
 
   /**
@@ -130,6 +133,14 @@ export const adminGuard: CanActivateFn = async () => {
 };
 
 /** Users, clinics, rejection mapping, settings import: group admins only. */
+/** Settings → HIS sync: group admins, and only where the server shows the page (development). */
+export const syncPageGuard: CanActivateFn = async () => {
+  const auth = inject(Auth);
+  const router = inject(Router);
+  const s = await auth.status();
+  return s.syncPage && s.user?.role === 'admin' && !s.user.hospital ? true : router.parseUrl('/settings/hospitals');
+};
+
 export const groupAdminGuard: CanActivateFn = async () => {
   const auth = inject(Auth);
   const router = inject(Router);

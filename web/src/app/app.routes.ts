@@ -1,9 +1,10 @@
 import { KpiGroupsPage } from './features/kpi-groups';
 import { Routes } from '@angular/router';
-import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, groupGuard } from './core/auth';
+import { addWeekGuard, adminGuard, authGuard, groupAdminGuard, syncPageGuard, groupGuard } from './core/auth';
 import { Dashboard, GroupPage } from './features/dashboards';
 import { TrendsPage } from './features/trends';
 import { SettingsImportPage } from './features/settings-import';
+import { HisSyncPage } from './features/his-sync';
 import { CustomDashboardPage } from './features/custom-dashboard';
 import { CustomDashboardsSettingsPage } from './features/custom-dashboards-settings';
 import { KpiDatasetEditorPage, KpiDatasetsPage, KpiFormulaEditorPage, KpiEngineConfigPage, KpiFormulasPage, KpiParametersPage } from './features/kpi-formulas';
@@ -54,6 +55,7 @@ export const routes: Routes = [
         { path: 'dashboards', component: CustomDashboardsSettingsPage, canActivate: [groupAdminGuard], title: 'Dashboards · OR Performance Dashboard' },
         { path: 'custom-dashboards', redirectTo: 'dashboards' },
         { path: 'import', component: SettingsImportPage, canActivate: [groupAdminGuard], title: 'Import settings · OR Performance Dashboard' },
+        { path: 'sync', component: HisSyncPage, canActivate: [syncPageGuard], title: 'HIS sync · OR Performance Dashboard' },
       ] },
     ],
   },

@@ -403,9 +403,7 @@ export class CustomDashboardPage {
 
   page = computed(() => this.pages.page(this.key()));
   heading = computed(() => {
-    const t = (this.editing() ? this.draft()?.title.trim() : null) || this.page()?.title || 'Dashboard';
-    const h = this.hospitals.current()?.name;
-    return h ? `${h} · ${t}` : t;
+    return (this.editing() ? this.draft()?.title.trim() : null) || this.page()?.title || 'Dashboard';
   });
   purpose = computed(() => (this.editing() ? this.draft()?.purpose.trim() : this.page()?.purpose) ?? '');
   private cmpMap = computed(() => new Map((this.store.comparison.value()?.kpis ?? []).map(x => [x.code, x])));

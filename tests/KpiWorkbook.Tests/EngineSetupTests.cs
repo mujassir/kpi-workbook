@@ -115,6 +115,22 @@ public sealed class EngineSetupTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_setup_file_with_an_unknown_field_a_wrong_type_or_a_missing_value_changes_nothing()
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(Json(await _s.ExportAsync("admin", default)).GetRawText())!;
+        async Task<string> Refused(Action<System.Text.Json.Nodes.JsonNode> edit)
+        {
+            var n = node.DeepClone();
+            edit(n);
+            return (await Assert.ThrowsAsync<AppError>(() => _s.ImportAsync(JsonDocument.Parse(n.ToJsonString()).RootElement, "bad.json", true, "admin", default))).Message;
+        }
+        Assert.Contains("'nmae'", await Refused(n => n["kpis"]![0]!["definition"]!["nmae"] = "x"));
+        Assert.Contains("kpis[0].definition.rolling", await Refused(n => n["kpis"]![0]!["definition"]!["rolling"] = "yes"));
+        Assert.Contains("kpis[0].definition.unit", await Refused(n => n["kpis"]![0]!["definition"]!["unit"] = null));
+        Assert.Contains("datasets", await Refused(n => n.AsObject().Remove("datasets")));
+    }
+
+    [Fact]
     public async Task Not_a_setup_file_is_refused()
     {
         var e = await Assert.ThrowsAsync<AppError>(() => _s.ImportAsync(JsonSerializer.SerializeToElement(new { hello = 1 }), "x.json", false, "admin", default));

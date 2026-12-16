@@ -96,3 +96,47 @@ KpiWorkbook.Api.exe --reset-admin
 ```
 
 If `web.config` sets `DataFolder`, set it in the console first (`set DataFolder=D:\KpiWorkbook\data`), since the console does not read `web.config`.
+
+## HIS sync service
+
+`publish-iis.sh` also builds `publish/kpi-sync-iis.zip`: the service that pulls the four reports from each hospital's
+HIS database (see `docs/plans/his-sync-service.md`). It runs as its own site, next to the KPI app. The two never call
+each other: they share a SQL Server database, where the sync writes its `sync` schema.
+
+**Server, once**
+
+1. A second application pool (**No Managed Code**) with **Start mode: AlwaysRunning** and **Idle Time-out: 0**, and a
+   site on it with **Preload Enabled: True** (Advanced Settings). Otherwise IIS stops the background worker when no one
+   opens its pages. Its status pages are read-only: bind it to the internal network, or turn on Windows authentication.
+2. SQL logins:
+   - **HIS** (group DB and each hospital DB): a read-only login with SELECT on `STP_Project` and EXECUTE on the four
+     report procedures (and VIEW DEFINITION for `/api/discover/{hospital}`).
+   - **KPI SQL Server**: the sync login owns the `sync` schema (it creates its tables on first start). The KPI app's
+     login needs SELECT on `sync.*`, and INSERT/UPDATE/DELETE on `sync.HospitalControl`, `sync.Control`,
+     `sync.SourceControl`, `sync.ControlLog` and `sync.RunRequest`.
+3. Turn on `READ_COMMITTED_SNAPSHOT` on that database, so the sync's writes never block the KPI app's reads.
+
+**Settings** (environment variables on the pool, or `appsettings.json` in the site folder; keep passwords out of git):
+
+| Setting | What |
+|---|---|
+| `ConnectionStrings__Kpi` | The SQL Server database for the `sync` schema (the KPI database once it runs on SQL Server). |
+| `GroupDb__ConnectionString` | The HIS group database with `STP_Project`. Column names: `GroupDb__Columns__ProjectId` … if they differ. |
+| `Sources__admissions__Procedure` (and `approvals`, `cancellations`, `ssi`) | Each report's procedure, e.g. `dbo.KPI_Admissions`. Its parameters: `Sources__admissions__Parameters__@FromDate` = `{From}` (defaults: `@FromDate`, `@ToDate`). |
+| `Defaults__…` | The first-start schedule (current week every 30 min, last 4 weeks nightly, 52-week backfill 22:00–06:00). After that the group admin changes them in the KPI app. |
+| `Ui__Password` | Optional: a password for the status pages when Windows authentication is not used. |
+
+**KPI app**: set `Sync__Enabled` = `true`, `ConnectionStrings__Sync` = the same database (read side and settings), and
+optionally `Sync__UiUrl` = the sync site's address (for a link).
+
+**Settings → HIS sync is hidden on the HIS servers.** The page (and its API) shows only where `Sync__ShowPage` = `true`,
+which is set in the development setup (`docker-compose.yml`) only. Leave it out on IIS: nobody sees the page there, group
+admins included, and sync still runs. To add a hospital to sync (**Settings → HIS sync → Settings → Add hospital**,
+ProjectId → KPI hospital, then **Resume** it), set `Sync__ShowPage` = `true` on the pool for that change, recycle the pool,
+and remove it again afterwards.
+
+**Deploy or update**: stop the sync site, unzip `kpi-sync-iis.zip` over it, start it. It updates its own tables on
+start. Pulls cut short by the stop run again.
+
+**Check it**: `https://<sync site>/health` answers `ok` with the last heartbeat; `/` shows what is syncing and `/errors`
+the exceptions. The KPI app's HIS sync page shows the service as **Offline** when it has had no heartbeat for 2 minutes.

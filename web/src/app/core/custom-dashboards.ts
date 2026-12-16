@@ -18,6 +18,12 @@ export interface CustomDashboard {
 /** A page's menu entry and heading (Settings → Custom dashboards). Key only when adding or cloning. */
 export interface CustomDashboardEdit { key?: string; label: string; title: string; purpose: string | null; icon: string | null; }
 
+/** What importing a dashboards file changes (or changed, when applied): one line per dashboard added or changed. */
+export interface DashboardsImportResult {
+  applied: boolean; fileName: string | null; exportedBy: string | null; exportedAt: string | null;
+  changes: { kind: string; subject: string; summary: string }[]; warnings: string[];
+}
+
 /** The list widgets: the tables and breakdowns of the app's dashboards. */
 export type ListKey = 'compare' | 'elective' | 'opdClinics' | 'erClinics' | 'reasons' | 'breakdown' | 'rooms' | 'clinicCases'
   | 'aboveClear' | 'aboveReservation' | 'cancellations' | 'rejections' | 'checks';
@@ -64,5 +70,10 @@ export class CustomDashboards {
   retire(key: string) { return this.run(firstValueFrom(this.api.post<CustomDashboard>(`kpi/dashboards/pages/${key}/retire`, {}))); }
   restore(key: string) { return this.run(firstValueFrom(this.api.post<CustomDashboard>(`kpi/dashboards/pages/${key}/restore`, {}))); }
   order(keys: string[]) { return this.run(firstValueFrom(this.api.put<CustomDashboard[]>('kpi/dashboards/pages/order', { keys }))); }
+  importFile(body: unknown, fileName: string, apply: boolean) {
+    const call = firstValueFrom(this.api.post<DashboardsImportResult>(
+      `kpi/dashboards/pages/import?apply=${apply}&fileName=${encodeURIComponent(fileName)}`, body));
+    return apply ? this.run(call) : call;
+  }
   remove(key: string) { return this.run(firstValueFrom(this.api.delete(`kpi/dashboards/pages/${key}`))); }
 }

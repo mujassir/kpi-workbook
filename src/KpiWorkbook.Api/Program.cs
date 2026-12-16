@@ -4,6 +4,7 @@ using KpiWorkbook.Api;
 using KpiWorkbook.Api.Api;
 using KpiWorkbook.Api.Auth;
 using KpiWorkbook.Api.Data;
+using KpiWorkbook.Api.HisSync;
 using KpiWorkbook.Api.Kpi;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -27,6 +28,7 @@ builder.Services.AddScoped<KpiFormulaService>();
 builder.Services.AddScoped<KpiDashboards>();
 builder.Services.AddScoped<KpiTrendsLayout>();
 builder.Services.AddScoped<UserService>();
+builder.AddHisSync(); // the HIS sync's snapshots → weeks, and the group admin's sync settings (off unless Sync:Enabled)
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = Endpoints.MaxUpload);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = Endpoints.MaxUpload);
 builder.Services.Configure<Microsoft.AspNetCore.Builder.IISServerOptions>(o => o.MaxRequestBodySize = Endpoints.MaxUpload); // IIS in-process ignores the Kestrel limit
@@ -68,16 +70,8 @@ var app = builder.Build();
 // First start: create the database, the admin user (no password) and the default settings.
 using (var scope = app.Services.CreateScope())
 {
-    var db = scope.ServiceProvider.GetRequiredService<KpiDbContext>();
-    await db.Database.EnsureCreatedAsync();
-    await SchemaUpgrade.RunAsync(db);
     var users = scope.ServiceProvider.GetRequiredService<UserService>();
-    await users.SeedAsync(default);
-    var kpiService = scope.ServiceProvider.GetRequiredService<KpiService>();
-    await kpiService.SeedAsync(default);
-    await KpiFormulaSeed.RunAsync(db); // the KPI formulas held in the database (Settings → KPI formulas)
-    await KpiDashboards.SeedPagesAsync(db, default); // the custom dashboards, once: copies of the app's own pages
-    await kpiService.RecalculateOutdatedAsync(default); // weeks calculated by an earlier version
+    await DatabaseStartup.RunAsync(scope.ServiceProvider.GetRequiredService<KpiDbContext>(), users, scope.ServiceProvider.GetRequiredService<KpiService>());
     if (args.Contains("--reset-admin"))
     {
         var name = await users.ResetAdminAsync(default);

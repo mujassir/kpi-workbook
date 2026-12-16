@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using KpiWorkbook.Api.Auth;
+using KpiWorkbook.Api.HisSync;
 using KpiWorkbook.Api.Kpi;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -31,8 +32,9 @@ public static class Endpoints
 
         // ── Sign-in ──
         var auth = api.MapGroup("/auth");
-        auth.MapGet("/status", async (HttpContext http, UserService users, CancellationToken ct) => new
+        auth.MapGet("/status", async (HttpContext http, UserService users, KpiWorkbook.Api.HisSync.HisSyncConfig sync, CancellationToken ct) => new
         {
+            SyncPage = sync.ShowPage,
             SetupNeeded = (await users.MissingPasswordsAsync(ct)).Count > 0,
             Missing = await users.MissingPasswordsAsync(ct),
             MinPasswordLength = users.MinLength,
@@ -108,6 +110,7 @@ public static class Endpoints
 
         // ── Weeks ──
         var kpi = api.MapGroup("/kpi").RequireAuthorization();
+        kpi.MapHisSync(); // Settings → HIS sync (group admins)
         kpi.MapGet("/weeks", (string? hospital, ClaimsPrincipal user, KpiService s, CancellationToken ct) => s.ListAsync(Access.Of(user).Read(hospital), ct));
         kpi.MapPost("/weeks", async (HttpRequest req, ClaimsPrincipal user, KpiService s, CancellationToken ct) =>
         {
@@ -294,6 +297,15 @@ public static class Endpoints
             s.AddPageAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapPost("/dashboards/pages/{key}/clone", (string key, DashboardPageEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
             s.ClonePageAsync(key, body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
+        // Every dashboard as a JSON file, and its import: apply=false only says what would change.
+        kpi.MapGet("/dashboards/pages/export", async (ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+        {
+            var file = await s.ExportAsync(user.Identity!.Name!, ct);
+            var json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(file, new System.Text.Json.JsonSerializerOptions(KpiService.Json) { WriteIndented = true });
+            return Results.File(json, "application/json", $"Dashboards {DateTime.Now:yyyy-MM-dd HHmm}.json");
+        }).RequireAuthorization(Roles.GroupAdmin);
+        kpi.MapPost("/dashboards/pages/import", (System.Text.Json.JsonElement body, string? fileName, bool? apply, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
+            s.ImportAsync(body, fileName, apply == true, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapPut("/dashboards/pages/order", (DashboardPageOrder body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
             s.OrderAsync(body, user.Identity!.Name!, ct)).RequireAuthorization(Roles.GroupAdmin);
         kpi.MapPut("/dashboards/pages/{key}", (string key, DashboardPageEdit body, ClaimsPrincipal user, KpiDashboards s, CancellationToken ct) =>
